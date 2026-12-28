@@ -65,8 +65,11 @@ export async function GET() {
     }
   }
 
+  // Only return sets that actually have at least 1 card in the database (hides empty Jumbo/Sample/W Promo stubs)
+  const populatedSets = sets.filter((s) => (totalsMap.get(s.id)?.cardCount ?? 0) > 0);
+
   return NextResponse.json({
-    sets: sets.map((s) => {
+    sets: populatedSets.map((s) => {
       const totals = totalsMap.get(s.id);
       const progress = ownedProgress.get(s.id);
       const standardTotal = totals?.cardCount || s.totalCount || s.officialCount;

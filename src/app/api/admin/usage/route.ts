@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { desc, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { aiUsageLogs, syncRuns, users } from "@/db/schema";
+import { aiUsageLogs, cardFingerprints, cards, cardSets, syncRuns, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { env } from "@/lib/env";
 
@@ -47,9 +47,25 @@ export async function GET() {
     .orderBy(desc(syncRuns.startedAt))
     .limit(10);
 
+  const [catalogCounts] = await db
+    .select({
+      totalSets: sql<number>`(SELECT count(*)::int FROM card_sets)`,
+      totalCards: sql<number>`(SELECT count(*)::int FROM cards)`,
+      illustratedCards: sql<number>`(SELECT count(*)::int FROM cards WHERE image_small <> '')`,
+      fingerprints: sql<number>`(SELECT count(*)::int FROM card_fingerprints)`,
+    })
+    .from(cards)
+    .limit(1);
+
   return NextResponse.json({
     aiConfigured: Boolean(env.geminiApiKey),
     limits: env.aiLimits,
+    catalog: {
+      totalSets: catalogCounts?.totalSets ?? 0,
+      totalCards: catalogCounts?.totalCards ?? 0,
+      illustratedCards: catalogCounts?.illustratedCards ?? 0,
+      fingerprints: catalogCounts?.fingerprints ?? 0,
+    },
     monthly: {
       calls: monthlyTotals?.calls ?? 0,
       totalTokens:

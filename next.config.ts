@@ -24,7 +24,7 @@ const nextConfig: NextConfig = {
               "default-src 'self'",
               "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
               "style-src 'self' 'unsafe-inline'",
-              "img-src 'self' data: blob: https://assets.tcgdex.net https://images.pokemontcg.io",
+              "img-src 'self' data: blob: https://assets.tcgdex.net https://images.pokemontcg.io https://images.scrydex.com",
               "connect-src 'self'",
               "font-src 'self' data:",
               "media-src 'self' blob:",

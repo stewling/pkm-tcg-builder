@@ -39,6 +39,12 @@ interface InviteRow {
 
 interface AdminUsageData {
   aiConfigured: boolean;
+  catalog?: {
+    totalSets: number;
+    totalCards: number;
+    illustratedCards: number;
+    fingerprints: number;
+  };
   monthly: { calls: number; totalTokens: number; budgetTokens: number };
   todayByUser: Array<{
     username: string;
@@ -605,6 +611,55 @@ export default function SettingsPage() {
                     </span>
                   </button>
                 </div>
+
+                {adminUsage.catalog && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">UK Sets / Cards</div>
+                      <div className="font-bold text-sm mt-0.5">
+                        {adminUsage.catalog.totalSets.toLocaleString()} sets ·{" "}
+                        {adminUsage.catalog.totalCards.toLocaleString()} cards
+                      </div>
+                    </div>
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">Cards With Artwork</div>
+                      <div className="font-bold text-sm mt-0.5">
+                        {adminUsage.catalog.illustratedCards.toLocaleString()} /{" "}
+                        {adminUsage.catalog.totalCards.toLocaleString()}
+                      </div>
+                    </div>
+                    <div
+                      className="p-3 rounded-xl col-span-2 sm:col-span-1"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">Visual Fingerprints Indexed</div>
+                      <div
+                        className="font-bold text-sm mt-0.5"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        {adminUsage.catalog.fingerprints.toLocaleString()} /{" "}
+                        {adminUsage.catalog.illustratedCards.toLocaleString()} (
+                        {adminUsage.catalog.illustratedCards > 0
+                          ? Math.min(
+                              100,
+                              Math.round(
+                                (adminUsage.catalog.fingerprints /
+                                  adminUsage.catalog.illustratedCards) *
+                                  100
+                              )
+                            )
+                          : 0}
+                        %)
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {syncNotice && (
                   <p
