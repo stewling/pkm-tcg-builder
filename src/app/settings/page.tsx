@@ -9,6 +9,7 @@ import {
   LogOut,
   Palette,
   Plus,
+  RefreshCw,
   Shield,
   Trash2,
 } from "lucide-react";
@@ -80,6 +81,38 @@ export default function SettingsPage() {
   const [inviteMaxUses, setInviteMaxUses] = useState(5);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [adminUsage, setAdminUsage] = useState<AdminUsageData | null>(null);
+  const [syncTriggering, setSyncTriggering] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  const refreshAdminUsage = async () => {
+    const r = await fetch("/api/admin/usage");
+    if (r.ok) {
+      const d = await r.json();
+      setAdminUsage(d);
+    }
+  };
+
+  useEffect(() => {
+    const isRunning = adminUsage?.recentSyncs?.[0]?.status === "running";
+    if (!isRunning) return;
+    const timer = setInterval(() => {
+      refreshAdminUsage().catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [adminUsage?.recentSyncs]);
+
+  const triggerAdminSync = async () => {
+    setSyncTriggering(true);
+    setSyncNotice(null);
+    try {
+      const res = await fetch("/api/admin/sync", { method: "POST" });
+      const data = await res.json();
+      setSyncNotice(data.message ?? (res.ok ? "Sync started." : data.error));
+      await refreshAdminUsage();
+    } finally {
+      setSyncTriggering(false);
+    }
+  };
 
   useEffect(() => {
     fetch("/api/auth/me")
@@ -534,28 +567,80 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {adminUsage.recentSyncs.length > 0 && (
-                <div className="space-y-1.5 pt-2">
-                  <div className="text-xs font-semibold opacity-75">
-                    Recent Weekly Sync Runs (Server-Scheduled)
-                  </div>
-                  {adminUsage.recentSyncs.slice(0, 5).map((run) => (
-                    <div
-                      key={run.id}
-                      className="p-2.5 rounded-xl text-xs flex flex-wrap justify-between gap-2"
-                      style={{ backgroundColor: "var(--surface-2)" }}
-                    >
-                      <span>
-                        <strong className="uppercase">{run.status}</strong> —{" "}
-                        {run.summary || "Completed"}
-                      </span>
-                      <span className="opacity-70">
-                        {new Date(run.startedAt).toLocaleString("en-GB")}
-                      </span>
+              <div className="space-y-2.5 pt-4 border-t">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-bold">
+                      Catalog, Rules &amp; Meta Sync (Admin Only)
                     </div>
-                  ))}
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Runs automatically every week. Regular users cannot trigger refreshes.
+                    </div>
+                  </div>
+                  <button
+                    onClick={triggerAdminSync}
+                    disabled={
+                      syncTriggering ||
+                      adminUsage.recentSyncs[0]?.status === "running"
+                    }
+                    className="btn-primary text-xs inline-flex items-center gap-1.5 px-3.5 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        syncTriggering ||
+                        adminUsage.recentSyncs[0]?.status === "running"
+                          ? "animate-spin"
+                          : ""
+                      }`}
+                    />
+                    <span>
+                      {adminUsage.recentSyncs[0]?.status === "running"
+                        ? "Sync Running..."
+                        : syncTriggering
+                          ? "Starting..."
+                          : "Sync Now"}
+                    </span>
+                  </button>
                 </div>
-              )}
+
+                {syncNotice && (
+                  <p
+                    className="text-xs font-medium"
+                    style={{ color: "var(--success)" }}
+                  >
+                    {syncNotice}
+                  </p>
+                )}
+
+                {adminUsage.recentSyncs.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-xs font-semibold opacity-75">
+                      Recent Sync Runs
+                    </div>
+                    {adminUsage.recentSyncs.slice(0, 5).map((run) => (
+                      <div
+                        key={run.id}
+                        className="p-2.5 rounded-xl text-xs flex flex-wrap justify-between gap-2"
+                        style={{ backgroundColor: "var(--surface-2)" }}
+                      >
+                        <span>
+                          <strong className="uppercase">{run.status}</strong> —{" "}
+                          {run.summary ||
+                            (run.status === "running"
+                              ? "Syncing UK sets, artwork & fingerprints in background..."
+                              : "Completed")}
+                        </span>
+                        <span className="opacity-70">
+                          {new Date(run.startedAt).toLocaleString("en-GB")}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </section>
