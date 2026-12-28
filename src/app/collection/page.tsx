@@ -24,7 +24,14 @@ import {
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
 import { HoloCard, isCardHolographic } from "@/components/HoloCard";
-import type { CardAbility, CardAttack } from "@/db/schema";
+import { ValuationCard } from "@/components/PriceTag";
+import { formatGbp, type ValuationSummary } from "@/lib/pricing";
+import type {
+  CardAbility,
+  CardAttack,
+  CardPriceRange,
+  CardPricing,
+} from "@/db/schema";
 
 interface CollectionItemRow {
   id: string;
@@ -65,6 +72,9 @@ interface CollectionItemRow {
   binderTag: string;
   thumbUrl: string;
   highResUrl?: string;
+  pricing?: CardPricing | null;
+  unitPrice?: CardPriceRange | null;
+  totalAvgGbp?: number | null;
 }
 
 interface CustomCollectionRow {
@@ -74,6 +84,7 @@ interface CustomCollectionRow {
   excludeFromDecks: boolean;
   entryCount: number;
   totalCards: number;
+  valuation?: ValuationSummary;
 }
 
 interface SetProgressRow {
@@ -95,7 +106,15 @@ export default function CollectionPage() {
     "cards"
   );
   const [items, setItems] = useState<CollectionItemRow[]>([]);
-  const [summary, setSummary] = useState({
+  const [summary, setSummary] = useState<{
+    totalCards: number;
+    playableCards: number;
+    gradedSlabs: number;
+    collectorOnlyCards: number;
+    favoritesCount: number;
+    uniqueCards: number;
+    valuation?: ValuationSummary;
+  }>({
     totalCards: 0,
     playableCards: 0,
     gradedSlabs: 0,
@@ -116,7 +135,13 @@ export default function CollectionPage() {
     "all" | "playable" | "collector_only" | "graded"
   >("all");
   const [sortBy, setSortBy] = useState<
-    "added_desc" | "set_order" | "name_asc" | "type" | "qty_desc" | "rarity"
+    | "added_desc"
+    | "set_order"
+    | "name_asc"
+    | "type"
+    | "qty_desc"
+    | "value_desc"
+    | "rarity"
   >("added_desc");
   const [groupBy, setGroupBy] = useState<
     "none" | "set" | "custom" | "type" | "supertype" | "binder"
@@ -319,6 +344,12 @@ export default function CollectionPage() {
         case "qty_desc":
           if (b.quantity !== a.quantity) return b.quantity - a.quantity;
           return a.cardName.localeCompare(b.cardName);
+        case "value_desc": {
+          const vA = a.totalAvgGbp ?? a.unitPrice?.avgGbp ?? -1;
+          const vB = b.totalAvgGbp ?? b.unitPrice?.avgGbp ?? -1;
+          if (vB !== vA) return vB - vA;
+          return a.cardName.localeCompare(b.cardName);
+        }
         case "rarity": {
           const rA = a.rarity || "zzz";
           const rB = b.rarity || "zzz";
@@ -389,6 +420,7 @@ export default function CollectionPage() {
       rulesText: item.rulesText ?? null,
       thumbUrl: item.thumbUrl,
       highResUrl: item.highResUrl || item.thumbUrl,
+      pricing: item.pricing ?? null,
       ownedUngraded: item.isGraded ? 0 : item.quantity,
       ownedGraded: item.isGraded ? item.quantity : 0,
     });
@@ -556,6 +588,22 @@ export default function CollectionPage() {
               {item.forTradeQty} For Trade
             </span>
           )}
+          {item.unitPrice?.avgGbp !== null &&
+            item.unitPrice?.avgGbp !== undefined && (
+              <span
+                className="px-2 py-0.5 rounded-full font-bold"
+                style={{
+                  backgroundColor: "rgba(16, 185, 129, 0.14)",
+                  color: "var(--success)",
+                }}
+                title={`Min ${formatGbp(item.unitPrice.lowGbp)} · Avg ${formatGbp(item.unitPrice.avgGbp)} · Max ${formatGbp(item.unitPrice.highGbp)}`}
+              >
+                {formatGbp(item.unitPrice.avgGbp)}
+                {item.quantity > 1 && item.totalAvgGbp !== null
+                  ? ` (${formatGbp(item.totalAvgGbp)} total)`
+                  : ""}
+              </span>
+            )}
         </div>
 
         {/* Inline Custom Collection selector + Qty stepper */}
@@ -725,10 +773,19 @@ export default function CollectionPage() {
                           {item.cardName}
                         </div>
                         <div
-                          className="text-[10px] truncate"
+                          className="text-[10px] truncate flex items-center gap-1"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          #{item.localId} · {item.variant}
+                          <span>#{item.localId}</span>
+                          {item.unitPrice?.avgGbp !== null &&
+                            item.unitPrice?.avgGbp !== undefined && (
+                              <span
+                                className="font-bold"
+                                style={{ color: "var(--success)" }}
+                              >
+                                · {formatGbp(item.unitPrice.avgGbp)}
+                              </span>
+                            )}
                         </div>
                       </div>
                       {item.types && item.types.length > 0 && (
@@ -814,6 +871,17 @@ export default function CollectionPage() {
           </div>
         </div>
       </div>
+
+      {/* Collection Market Valuation Banner */}
+      <ValuationCard
+        title="Estimated Collection Value (UK GBP)"
+        valuation={summary.valuation}
+        subtitle={
+          summary.gradedSlabs > 0
+            ? "graded slabs valued at raw base est."
+            : undefined
+        }
+      />
 
       {/* Mode Switcher + Backup Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1019,9 +1087,24 @@ export default function CollectionPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span style={{ color: "var(--text-muted)" }}>
-                        {col.entryCount} cards ({col.totalCards} total copies)
-                      </span>
+                      <div className="space-y-0.5">
+                        <div style={{ color: "var(--text-muted)" }}>
+                          {col.entryCount} cards ({col.totalCards} total copies)
+                        </div>
+                        {col.valuation && col.valuation.pricedCopies > 0 && (
+                          <div
+                            className="font-bold text-xs"
+                            style={{ color: "var(--success)" }}
+                            title={`Min ${formatGbp(col.valuation.lowGbp)} – Max ${formatGbp(col.valuation.highGbp)}`}
+                          >
+                            Est. {formatGbp(col.valuation.avgGbp)}{" "}
+                            <span className="font-normal opacity-75">
+                              ({formatGbp(col.valuation.lowGbp)}–
+                              {formatGbp(col.valuation.highGbp)})
+                            </span>
+                          </div>
+                        )}
+                      </div>
                       <button
                         onClick={() => toggleCustomColDeckRule(col)}
                         className="px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 border"
@@ -1195,6 +1278,7 @@ export default function CollectionPage() {
                       | "name_asc"
                       | "type"
                       | "qty_desc"
+                      | "value_desc"
                       | "rarity"
                   )
                 }
@@ -1202,6 +1286,7 @@ export default function CollectionPage() {
                 aria-label="Sort collection"
               >
                 <option value="added_desc">Sort: Recently Added</option>
+                <option value="value_desc">Sort: Value (High → Low)</option>
                 <option value="set_order">Sort: Set &amp; Number (Binder Order)</option>
                 <option value="name_asc">Sort: Card Name (A → Z)</option>
                 <option value="type">Sort: Energy Type</option>

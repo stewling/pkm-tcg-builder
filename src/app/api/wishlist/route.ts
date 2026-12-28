@@ -9,6 +9,11 @@ import {
   toCardThumbUrl,
   toMediaUrl,
 } from "@/lib/media-cache";
+import {
+  aggregateValuation,
+  resolveCardPriceRange,
+  round2,
+} from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +84,7 @@ export async function GET() {
       imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
       localHighResPath: cards.localHighResPath,
+      pricing: cards.pricing,
     })
     .from(wishlistItems)
     .innerJoin(cards, eq(wishlistItems.cardId, cards.id))
@@ -86,23 +92,41 @@ export async function GET() {
     .where(eq(wishlistItems.userId, user.id))
     .orderBy(desc(wishlistItems.createdAt));
 
+  const valuation = aggregateValuation(
+    rows.map((r) => ({
+      pricing: r.pricing,
+      quantity: r.desiredQuantity,
+      variant: r.desiredVariant,
+    }))
+  );
+
   return NextResponse.json({
-    items: rows.map((r) => ({
-      ...r,
-      thumbUrl: toCardThumbUrl({
-        setId: r.setId,
-        cardId: r.cardId,
-        localThumbPath: r.localThumbPath,
-        imageSmall: r.imageSmall,
-      }),
-      highResUrl:
-        r.imageLarge || r.imageSmall
-          ? toMediaUrl(
-              r.localHighResPath ||
-                getCardHighResRelativePath(r.setId, r.cardId)
-            )
-          : "/card-placeholder.svg",
-    })),
+    items: rows.map((r) => {
+      const unitPrice = resolveCardPriceRange(r.pricing, r.desiredVariant);
+      return {
+        ...r,
+        pricing: r.pricing ?? null,
+        unitPrice,
+        totalAvgGbp:
+          unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
+            ? round2(unitPrice.avgGbp * r.desiredQuantity)
+            : null,
+        thumbUrl: toCardThumbUrl({
+          setId: r.setId,
+          cardId: r.cardId,
+          localThumbPath: r.localThumbPath,
+          imageSmall: r.imageSmall,
+        }),
+        highResUrl:
+          r.imageLarge || r.imageSmall
+            ? toMediaUrl(
+                r.localHighResPath ||
+                  getCardHighResRelativePath(r.setId, r.cardId)
+              )
+            : "/card-placeholder.svg",
+      };
+    }),
+    valuation,
   });
 }
 

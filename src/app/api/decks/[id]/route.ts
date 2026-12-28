@@ -21,6 +21,11 @@ import {
 import { isBasicEnergy } from "@/lib/role-tagger";
 import { exportDeckToPtcgl } from "@/lib/ptcgl";
 import {
+  aggregateValuation,
+  resolveCardPriceRange,
+  round2,
+} from "@/lib/pricing";
+import {
   computeCrossDeckOverlaps,
   computeDeckConsistency,
   evaluateDeckPlayability,
@@ -130,6 +135,7 @@ export async function GET(
       localThumbPath: cards.localThumbPath,
       localHighResPath: cards.localHighResPath,
       imageLarge: cards.imageLarge,
+      pricing: cards.pricing,
     })
     .from(deckCards)
     .innerJoin(cards, eq(deckCards.cardId, cards.id))
@@ -289,8 +295,22 @@ export async function GET(
     const missingQty = Math.max(0, r.quantity - ownedUngraded);
     const gradedNotes = gradedInfoByName.get(key) ?? [];
 
+    const unitPrice = resolveCardPriceRange(r.pricing);
+    const lineAvgGbp =
+      unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
+        ? round2(unitPrice.avgGbp * r.quantity)
+        : null;
+    const missingAvgGbp =
+      unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined && missingQty > 0
+        ? round2(unitPrice.avgGbp * missingQty)
+        : null;
+
     return {
       ...r,
+      pricing: r.pricing ?? null,
+      unitPrice,
+      lineAvgGbp,
+      missingAvgGbp,
       thumbUrl: toCardThumbUrl({
         setId: r.setId,
         cardId: r.cardId,
@@ -311,6 +331,15 @@ export async function GET(
     };
   });
 
+  const deckValuation = aggregateValuation(
+    enrichedCards.map((c) => ({ pricing: c.pricing, quantity: c.quantity }))
+  );
+  const missingValuation = aggregateValuation(
+    enrichedCards
+      .filter((c) => c.missingQty > 0)
+      .map((c) => ({ pricing: c.pricing, quantity: c.missingQty }))
+  );
+
   const ptcglExport = exportDeckToPtcgl(
     rows.map((r) => ({
       name: r.name,
@@ -329,6 +358,8 @@ export async function GET(
     consistency,
     playability,
     overlapAlerts,
+    deckValuation,
+    missingValuation,
     ptcglExport,
   });
 }

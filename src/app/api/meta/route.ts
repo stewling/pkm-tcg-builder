@@ -17,6 +17,11 @@ import {
   toMediaUrl,
 } from "@/lib/media-cache";
 import { isBasicEnergy } from "@/lib/role-tagger";
+import {
+  aggregateValuation,
+  resolveCardPriceRange,
+  round2,
+} from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +73,7 @@ export async function GET() {
       imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
       localHighResPath: cards.localHighResPath,
+      pricing: cards.pricing,
     })
     .from(metaDeckCards)
     .leftJoin(cards, eq(metaDeckCards.cardId, cards.id))
@@ -160,6 +166,16 @@ export async function GET() {
             )
           : thumbUrl;
 
+      const unitPrice = resolveCardPriceRange(r.pricing);
+      const lineAvgGbp =
+        unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
+          ? round2(unitPrice.avgGbp * r.quantity)
+          : null;
+      const missingAvgGbp =
+        unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined && missingQty > 0
+          ? round2(unitPrice.avgGbp * missingQty)
+          : null;
+
       return {
         cardId: r.cardId,
         setId: r.setId ?? "",
@@ -180,6 +196,10 @@ export async function GET() {
         rarity: r.rarity ?? null,
         roleTags: r.roleTags ?? [],
         rulesText: r.rulesText ?? null,
+        pricing: r.pricing ?? null,
+        unitPrice,
+        lineAvgGbp,
+        missingAvgGbp,
         quantity: r.quantity,
         roleLabel: r.roleLabel ?? "",
         ownedQty,
@@ -193,6 +213,14 @@ export async function GET() {
     });
 
     const pct = totalCards > 0 ? Math.round((ownedTotal / totalCards) * 100) : 0;
+    const deckValuation = aggregateValuation(
+      cardList.map((c) => ({ pricing: c.pricing, quantity: c.quantity }))
+    );
+    const missingValuation = aggregateValuation(
+      cardList
+        .filter((c) => c.missingQty > 0)
+        .map((c) => ({ pricing: c.pricing, quantity: c.missingQty }))
+    );
 
     return {
       ...m,
@@ -200,6 +228,8 @@ export async function GET() {
       ownedTotal,
       missingTotal: Math.max(0, totalCards - ownedTotal),
       completionPercent: pct,
+      deckValuation,
+      missingValuation,
       cards: cardList,
     };
   });

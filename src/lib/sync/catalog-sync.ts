@@ -15,6 +15,15 @@ import {
   getCardThumbRelativePath,
   getSetAssetRelativePath,
 } from "@/lib/media-cache";
+import {
+  fetchGbpFxRates,
+  parsePtcgApiPricing,
+  parseTcgdexPricing,
+  toPriceAvgPence,
+  type FxRatesToGbp,
+  type RawPtcgApiPricing,
+  type RawTcgdexPricing,
+} from "@/lib/pricing";
 import { computeVisualFingerprint } from "@/lib/scanner/fingerprint";
 
 const TCGDEX_BASE = "https://api.tcgdex.net/v2/en";
@@ -23,13 +32,14 @@ const POKEMON_TCG_API_BASE = "https://api.pokemontcg.io/v2";
 interface PtcgSetItem {
   id: string;
   name: string;
+  ptcgoCode?: string;
   releaseDate?: string; // YYYY/MM/DD
   total?: number;
   printedTotal?: number;
   images?: { symbol?: string; logo?: string };
 }
 
-interface PtcgCardItem {
+interface PtcgCardItem extends RawPtcgApiPricing {
   id: string;
   name: string;
   number: string;
@@ -236,6 +246,7 @@ interface TcgdexCardDetail {
   };
   effect?: string;
   description?: string;
+  pricing?: RawTcgdexPricing | null;
 }
 
 async function fetchJson<T>(url: string): Promise<T | null> {
@@ -295,6 +306,206 @@ export interface CatalogSyncStats {
   newSetsCount: number;
   newCardsCount: number;
   fingerprintsIndexed: number;
+  pricesUpdated: number;
+}
+
+/**
+ * Syncs & weekly-refreshes UK GBP card prices (Cardmarket EUR + TCGplayer USD -> GBP):
+ *  1) Priority pass: immediately prices cards in user Collections, Wishlists, Decks & Meta Decks via TCGdex.
+ *  2) Bulk set pass: prices entire UK sets (up to 250 cards/call) via Pokemon TCG API.
+ *  3) Fallback pass: catches brand-new UK sets & promos via TCGdex so every card gets local GBP pricing.
+ */
+async function syncCardPrices(fx: FxRatesToGbp): Promise<number> {
+  let updated = 0;
+
+  // Phase 1: Prioritize cards currently in any user's Collection, Wishlist, Decks, or Meta Decks
+  const priorityCards = await db
+    .select({ id: cards.id })
+    .from(cards)
+    .where(
+      sql`(
+        ${cards.pricing} IS NULL
+        OR (${cards.pricing}->>'updatedAt')::timestamptz < NOW() - INTERVAL '6 days'
+      ) AND (
+        EXISTS (SELECT 1 FROM collection_items ci WHERE ci.card_id = ${cards.id})
+        OR EXISTS (SELECT 1 FROM wishlist_items wi WHERE wi.card_id = ${cards.id})
+        OR EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.card_id = ${cards.id})
+        OR EXISTS (SELECT 1 FROM meta_deck_cards mc WHERE mc.card_id = ${cards.id})
+      )`
+    )
+    .limit(1500);
+
+  if (priorityCards.length > 0) {
+    console.log(
+      `[sync:prices] Priority pass: pricing ${priorityCards.length} cards used in Collections, Wishlists, Decks & Meta...`
+    );
+    await runWithConcurrency(priorityCards, 6, async (row) => {
+      const detail = await fetchJson<TcgdexCardDetail>(
+        `${TCGDEX_BASE}/cards/${encodeURIComponent(row.id)}`
+      );
+      if (!detail?.pricing) return;
+      const parsed = parseTcgdexPricing(detail.pricing, fx);
+      if (!parsed) return;
+      await db
+        .update(cards)
+        .set({
+          pricing: parsed,
+          priceAvgPence: toPriceAvgPence(parsed),
+          updatedAt: new Date(),
+        })
+        .where(eq(cards.id, row.id));
+      updated += 1;
+    });
+  }
+
+  // Phase 2: Fast per-set batch sync via pokemontcg.io (250 cards per HTTP call!)
+  const setsNeedingPrices = await db
+    .select({
+      setId: cardSets.id,
+      setName: cardSets.name,
+      ptcgoCode: cardSets.ptcgoCode,
+      releaseDate: cardSets.releaseDate,
+      totalCount: cardSets.totalCount,
+      staleCount: sql<number>`count(*)::int`,
+    })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .where(
+      sql`${cards.pricing} IS NULL OR (${cards.pricing}->>'updatedAt')::timestamptz < NOW() - INTERVAL '6 days'`
+    )
+    .groupBy(
+      cardSets.id,
+      cardSets.name,
+      cardSets.ptcgoCode,
+      cardSets.releaseDate,
+      cardSets.totalCount
+    )
+    .orderBy(sql`${cardSets.releaseDate} DESC`);
+
+  if (setsNeedingPrices.length > 0) {
+    const ptcgSetsRes = await fetchPtcgJson<{ data?: PtcgSetItem[] }>(
+      `${POKEMON_TCG_API_BASE}/sets?pageSize=250`
+    );
+    const ptcgSets = ptcgSetsRes?.data ?? [];
+
+    if (ptcgSets.length > 0) {
+      console.log(
+        `[sync:prices] Batch pricing ${setsNeedingPrices.length} UK sets via Pokemon TCG API...`
+      );
+      for (const target of setsNeedingPrices) {
+        const targetCode = (target.ptcgoCode ?? "").trim().toLowerCase();
+        const targetNorm = normalizeSetTitle(target.setName);
+        const targetDate = normalizeDateYmd(target.releaseDate);
+
+        const matchedSet =
+          (targetCode
+            ? ptcgSets.find(
+                (ps) => (ps.ptcgoCode ?? "").trim().toLowerCase() === targetCode
+              )
+            : undefined) ??
+          ptcgSets.find(
+            (ps) =>
+              targetDate &&
+              normalizeDateYmd(ps.releaseDate) === targetDate &&
+              (ps.total === target.totalCount ||
+                ps.printedTotal === target.totalCount)
+          ) ??
+          ptcgSets.find((ps) => {
+            const pNorm = normalizeSetTitle(ps.name);
+            return (
+              pNorm === targetNorm ||
+              (targetNorm.length >= 6 &&
+                (pNorm.includes(targetNorm) || targetNorm.includes(pNorm)))
+            );
+          });
+
+        if (!matchedSet) continue;
+
+        const ptcgCards: PtcgCardItem[] = [];
+        for (let page = 1; page <= 2; page++) {
+          await new Promise((r) =>
+            setTimeout(r, env.pokemonTcgApiKey ? 120 : 350)
+          );
+          const cardsRes = await fetchPtcgJson<{ data?: PtcgCardItem[] }>(
+            `${POKEMON_TCG_API_BASE}/cards?q=${encodeURIComponent(`set.id:${matchedSet.id}`)}&page=${page}&pageSize=250&select=id,name,number,cardmarket,tcgplayer`
+          );
+          const chunk = cardsRes?.data ?? [];
+          ptcgCards.push(...chunk);
+          if (chunk.length < 250) break;
+        }
+        if (ptcgCards.length === 0) continue;
+
+        const dbCards = await db
+          .select({ id: cards.id, name: cards.name, localId: cards.localId })
+          .from(cards)
+          .where(
+            sql`${cards.setId} = ${target.setId} AND (${cards.pricing} IS NULL OR (${cards.pricing}->>'updatedAt')::timestamptz < NOW() - INTERVAL '6 days')`
+          );
+
+        const byNum = new Map<string, PtcgCardItem>();
+        const byName = new Map<string, PtcgCardItem>();
+        for (const pc of ptcgCards) {
+          byNum.set(pc.number.replace(/^0+(?=\d)/, "").toLowerCase(), pc);
+          byName.set(pc.name.trim().toLowerCase(), pc);
+        }
+
+        for (const row of dbCards) {
+          const cleanNum = row.localId.replace(/^0+(?=\d)/, "").toLowerCase();
+          const match =
+            byNum.get(cleanNum) ?? byName.get(row.name.trim().toLowerCase());
+          if (!match) continue;
+          const parsed = parsePtcgApiPricing(match, fx);
+          if (!parsed) continue;
+          await db
+            .update(cards)
+            .set({
+              pricing: parsed,
+              priceAvgPence: toPriceAvgPence(parsed),
+              updatedAt: new Date(),
+            })
+            .where(eq(cards.id, row.id));
+          updated += 1;
+        }
+      }
+    }
+  }
+
+  // Phase 3: TCGdex fallback for brand-new UK releases or sets not covered by pokemontcg.io
+  const remainingUnpriced = await db
+    .select({ id: cards.id })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .where(sql`${cards.pricing} IS NULL`)
+    .orderBy(sql`${cardSets.releaseDate} DESC`)
+    .limit(3000);
+
+  if (remainingUnpriced.length > 0) {
+    console.log(
+      `[sync:prices] TCGdex fallback pass: pricing ${remainingUnpriced.length} remaining newest UK cards...`
+    );
+    await runWithConcurrency(remainingUnpriced, 6, async (row) => {
+      const detail = await fetchJson<TcgdexCardDetail>(
+        `${TCGDEX_BASE}/cards/${encodeURIComponent(row.id)}`
+      );
+      if (!detail?.pricing) return;
+      const parsed = parseTcgdexPricing(detail.pricing, fx);
+      if (!parsed) return;
+      await db
+        .update(cards)
+        .set({
+          pricing: parsed,
+          priceAvgPence: toPriceAvgPence(parsed),
+          updatedAt: new Date(),
+        })
+        .where(eq(cards.id, row.id));
+      updated += 1;
+    });
+  }
+
+  if (updated > 0) {
+    console.log(`[sync:prices] Updated UK GBP market prices for ${updated} cards.`);
+  }
+  return updated;
 }
 
 /**
@@ -310,7 +521,10 @@ export async function syncUkCatalog(options?: {
     newSetsCount: 0,
     newCardsCount: 0,
     fingerprintsIndexed: 0,
+    pricesUpdated: 0,
   };
+
+  const fxRates = await fetchGbpFxRates();
 
   const allSets = await fetchJson<TcgdexSetBrief[]>(`${TCGDEX_BASE}/sets`);
   if (!allSets || allSets.length === 0) {
@@ -453,6 +667,8 @@ export async function syncUkCatalog(options?: {
 
       const imageSmall = cardDetail.image ? `${cardDetail.image}/low.webp` : "";
       const imageLarge = cardDetail.image ? `${cardDetail.image}/high.webp` : "";
+      const parsedPricing = parseTcgdexPricing(cardDetail.pricing, fxRates);
+      const priceAvgPence = toPriceAvgPence(parsedPricing);
 
       // Always download thumbnail & compute visual fingerprint when artwork URL exists
       let localThumbPath = "";
@@ -507,6 +723,8 @@ export async function syncUkCatalog(options?: {
           imageSmall,
           imageLarge,
           localThumbPath,
+          pricing: parsedPricing,
+          priceAvgPence,
           updatedAt: new Date(),
         })
         .onConflictDoUpdate({
@@ -535,12 +753,15 @@ export async function syncUkCatalog(options?: {
             imageSmall,
             imageLarge,
             localThumbPath: localThumbPath || sql`${cards.localThumbPath}`,
+            pricing: parsedPricing ?? sql`${cards.pricing}`,
+            priceAvgPence: priceAvgPence ?? sql`${cards.priceAvgPence}`,
             updatedAt: new Date(),
           },
         });
 
       existingCardIds.add(cardDetail.id);
       stats.newCardsCount += 1;
+      if (parsedPricing) stats.pricesUpdated += 1;
 
       // Immediately compute local visual fingerprint using the downloaded buffer (zero double fetch!)
       if (thumbBuffer) {
@@ -591,6 +812,13 @@ export async function syncUkCatalog(options?: {
     await enrichMissingArtworkFromPokemonTcgApi();
   } catch (err) {
     console.warn("[sync:artwork-fallback] Fallback enrichment warning:", String(err));
+  }
+
+  // Sync & weekly-refresh UK GBP card prices (Cardmarket + TCGplayer -> GBP)
+  try {
+    stats.pricesUpdated += await syncCardPrices(fxRates);
+  } catch (err) {
+    console.warn("[sync:prices] Price sync warning:", String(err));
   }
 
   // Backfill visual fingerprints & local cached thumbnails for ALL remaining illustrated cards in DB (newest UK sets first!)

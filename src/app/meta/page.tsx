@@ -17,7 +17,14 @@ import {
   type ExplorerCard,
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
-import type { CardAbility, CardAttack, DeckPlayGuide } from "@/db/schema";
+import { formatGbp, type ValuationSummary } from "@/lib/pricing";
+import type {
+  CardAbility,
+  CardAttack,
+  CardPriceRange,
+  CardPricing,
+  DeckPlayGuide,
+} from "@/db/schema";
 
 interface MetaDeckCard {
   cardId: string | null;
@@ -39,6 +46,10 @@ interface MetaDeckCard {
   rarity: string | null;
   roleTags: string[];
   rulesText: string | null;
+  pricing?: CardPricing | null;
+  unitPrice?: CardPriceRange | null;
+  lineAvgGbp?: number | null;
+  missingAvgGbp?: number | null;
   quantity: number;
   roleLabel: string;
   ownedQty: number;
@@ -63,6 +74,8 @@ interface MetaDeckRow {
   ownedTotal: number;
   missingTotal: number;
   completionPercent: number;
+  deckValuation?: ValuationSummary;
+  missingValuation?: ValuationSummary;
   cards: MetaDeckCard[];
 }
 
@@ -111,6 +124,7 @@ export default function MetaDecksPage() {
       rulesText: c.rulesText,
       thumbUrl: c.thumbUrl,
       highResUrl: c.highResUrl,
+      pricing: c.pricing ?? null,
       ownedUngraded: c.ownedQty,
       ownedGraded: c.ownedGraded,
       inWishlist: c.inWishlist,
@@ -280,6 +294,51 @@ export default function MetaDecksPage() {
                     >
                       {deck.description}
                     </p>
+
+                    {deck.deckValuation && deck.deckValuation.pricedCopies > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                        <span
+                          className="px-2.5 py-1 rounded-lg font-bold border"
+                          style={{
+                            backgroundColor: "var(--surface-2)",
+                            color: "var(--success)",
+                          }}
+                          title={`Full 60-card range: ${formatGbp(deck.deckValuation.lowGbp)} min – ${formatGbp(deck.deckValuation.highGbp)} max (${deck.deckValuation.pricedCopies}/${deck.deckValuation.totalCopies} cards priced)`}
+                        >
+                          Full Deck: {formatGbp(deck.deckValuation.avgGbp)}{" "}
+                          <span className="font-normal opacity-75">
+                            ({formatGbp(deck.deckValuation.lowGbp)}–
+                            {formatGbp(deck.deckValuation.highGbp)})
+                          </span>
+                        </span>
+
+                        {deck.missingTotal > 0 &&
+                        deck.missingValuation &&
+                        deck.missingValuation.pricedCopies > 0 ? (
+                          <span
+                            className="px-2.5 py-1 rounded-lg font-bold border"
+                            style={{
+                              backgroundColor: "rgba(245, 158, 11, 0.14)",
+                              borderColor: "rgba(245, 158, 11, 0.45)",
+                              color: "var(--warning)",
+                            }}
+                            title={`Missing cards range: ${formatGbp(deck.missingValuation.lowGbp)} – ${formatGbp(deck.missingValuation.highGbp)}`}
+                          >
+                            Missing Cost: ~{formatGbp(deck.missingValuation.avgGbp)}
+                          </span>
+                        ) : deck.missingTotal === 0 ? (
+                          <span
+                            className="px-2.5 py-1 rounded-lg font-bold"
+                            style={{
+                              backgroundColor: "rgba(16, 185, 129, 0.16)",
+                              color: "var(--success)",
+                            }}
+                          >
+                            £0.00 to complete!
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -402,6 +461,19 @@ export default function MetaDecksPage() {
                                   <div className="opacity-70 text-[11px]">
                                     {c.roleLabel}
                                     {c.setName ? ` · ${c.setName}` : ""}
+                                    {c.unitPrice?.avgGbp !== null &&
+                                      c.unitPrice?.avgGbp !== undefined && (
+                                        <>
+                                          {" "}
+                                          ·{" "}
+                                          <strong style={{ color: "var(--success)" }}>
+                                            {formatGbp(c.unitPrice.avgGbp)} ea
+                                            {c.missingQty > 1 && c.missingAvgGbp !== null
+                                              ? ` (~${formatGbp(c.missingAvgGbp)})`
+                                              : ""}
+                                          </strong>
+                                        </>
+                                      )}
                                     {c.cardId ? " · Tap to view card" : ""}
                                   </div>
                                   {c.gradedOnlyHint && (

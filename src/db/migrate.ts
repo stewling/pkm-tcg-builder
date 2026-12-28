@@ -82,12 +82,17 @@ CREATE TABLE IF NOT EXISTS cards (
   image_large TEXT DEFAULT '',
   local_thumb_path TEXT DEFAULT '',
   local_high_res_path TEXT DEFAULT '',
+  pricing JSONB,
+  price_avg_pence INTEGER,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS pricing JSONB;
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS price_avg_pence INTEGER;
 CREATE INDEX IF NOT EXISTS cards_set_id_idx ON cards(set_id);
 CREATE INDEX IF NOT EXISTS cards_name_idx ON cards(name);
 CREATE INDEX IF NOT EXISTS cards_local_id_idx ON cards(local_id);
 CREATE INDEX IF NOT EXISTS cards_supertype_idx ON cards(supertype);
+CREATE INDEX IF NOT EXISTS cards_price_avg_pence_idx ON cards(price_avg_pence);
 CREATE INDEX IF NOT EXISTS cards_name_trgm_idx ON cards USING gin (name gin_trgm_ops);
 
 CREATE TABLE IF NOT EXISTS card_fingerprints (

@@ -111,6 +111,7 @@ export async function GET(req: NextRequest) {
       imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
       localHighResPath: cards.localHighResPath,
+      pricing: cards.pricing,
     })
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))

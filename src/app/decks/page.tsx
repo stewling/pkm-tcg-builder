@@ -13,6 +13,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { OverlapWarningBanner } from "@/components/OverlapWarningBanner";
+import { formatGbp, type ValuationSummary } from "@/lib/pricing";
 import type { CardOverlapAlert, DeckConsistencyStats } from "@/lib/tcg-rules";
 
 interface DeckSummary {
@@ -31,6 +32,8 @@ interface DeckSummary {
   isReadyToBuild: boolean;
   overlapCount: number;
   consistency: DeckConsistencyStats;
+  deckValuation?: ValuationSummary;
+  missingValuation?: ValuationSummary;
 }
 
 const TYPES = [
@@ -483,6 +486,28 @@ export default function DecksPage() {
                   className="flex flex-wrap gap-2 text-[11px] pt-1"
                   style={{ color: "var(--text-muted)" }}
                 >
+                  {d.deckValuation && d.deckValuation.pricedCopies > 0 && (
+                    <>
+                      <span
+                        className="font-bold"
+                        style={{ color: "var(--success)" }}
+                        title={`Range: ${formatGbp(d.deckValuation.lowGbp)} – ${formatGbp(d.deckValuation.highGbp)}`}
+                      >
+                        Est. {formatGbp(d.deckValuation.avgGbp)}
+                      </span>
+                      {d.missingCopies > 0 &&
+                        d.missingValuation &&
+                        d.missingValuation.pricedCopies > 0 && (
+                          <span
+                            className="font-semibold"
+                            style={{ color: "var(--warning)" }}
+                          >
+                            ({formatGbp(d.missingValuation.avgGbp)} missing)
+                          </span>
+                        )}
+                      <span>·</span>
+                    </>
+                  )}
                   <span>Mulligan: {d.consistency.mulliganChancePercent}%</span>
                   <span>·</span>
                   <span>Basics: {d.consistency.basicPokemonCount}</span>

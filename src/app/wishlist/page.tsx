@@ -9,7 +9,14 @@ import {
   type ExplorerCard,
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
-import type { CardAbility, CardAttack } from "@/db/schema";
+import { ValuationCard } from "@/components/PriceTag";
+import { formatGbp, type ValuationSummary } from "@/lib/pricing";
+import type {
+  CardAbility,
+  CardAttack,
+  CardPriceRange,
+  CardPricing,
+} from "@/db/schema";
 
 interface WishlistRow {
   id: string;
@@ -38,10 +45,14 @@ interface WishlistRow {
   notes: string;
   thumbUrl: string;
   highResUrl?: string;
+  pricing?: CardPricing | null;
+  unitPrice?: CardPriceRange | null;
+  totalAvgGbp?: number | null;
 }
 
 export default function WishlistPage() {
   const [items, setItems] = useState<WishlistRow[]>([]);
+  const [valuation, setValuation] = useState<ValuationSummary | null>(null);
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -70,6 +81,7 @@ export default function WishlistPage() {
       rulesText: item.rulesText ?? null,
       thumbUrl: item.thumbUrl,
       highResUrl: item.highResUrl || item.thumbUrl,
+      pricing: item.pricing ?? null,
       inWishlist: true,
     });
   };
@@ -85,6 +97,7 @@ export default function WishlistPage() {
       if (!res.ok) return;
       const data = await res.json();
       setItems(data.items ?? []);
+      setValuation(data.valuation ?? null);
     } finally {
       setLoading(false);
     }
@@ -167,6 +180,12 @@ export default function WishlistPage() {
           {toast}
         </div>
       )}
+
+      <ValuationCard
+        title="Estimated Wishlist Cost (UK GBP)"
+        valuation={valuation}
+        compact
+      />
 
       <div className="flex gap-2 overflow-x-auto pb-1">
         {(["all", "high", "normal", "low"] as const).map((p) => (
@@ -258,6 +277,27 @@ export default function WishlistPage() {
                     {item.setName} ({item.setSeries}) · #{item.localId} · Variant:{" "}
                     <span className="capitalize">{item.desiredVariant}</span>
                   </div>
+                  {item.unitPrice?.avgGbp !== null &&
+                    item.unitPrice?.avgGbp !== undefined && (
+                      <div className="text-xs flex flex-wrap items-center gap-2">
+                        <span
+                          className="font-bold"
+                          style={{ color: "var(--success)" }}
+                        >
+                          Est. {formatGbp(item.unitPrice.avgGbp)} ea
+                          {item.desiredQuantity > 1 && item.totalAvgGbp !== null
+                            ? ` (${formatGbp(item.totalAvgGbp)} for ${item.desiredQuantity}×)`
+                            : ""}
+                        </span>
+                        <span
+                          className="text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Min {formatGbp(item.unitPrice.lowGbp)} · Max{" "}
+                          {formatGbp(item.unitPrice.highGbp)}
+                        </span>
+                      </div>
+                    )}
                   {item.notes && (
                     <div className="text-xs italic opacity-80">{item.notes}</div>
                   )}

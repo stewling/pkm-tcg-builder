@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { isBasicEnergy } from "@/lib/role-tagger";
+import { aggregateValuation } from "@/lib/pricing";
 import {
   computeCrossDeckOverlaps,
   computeDeckConsistency,
@@ -68,6 +69,7 @@ export async function GET() {
       roleTags: cards.roleTags,
       attacks: cards.attacks,
       evolvesFrom: cards.evolvesFrom,
+      pricing: cards.pricing,
     })
     .from(deckCards)
     .innerJoin(cards, eq(deckCards.cardId, cards.id))
@@ -175,6 +177,31 @@ export async function GET() {
       a.decksUsingCard.some((u) => u.deckId === d.id)
     );
 
+    const deckValuation = aggregateValuation(
+      dCards.map((c) => ({ pricing: c.pricing, quantity: c.quantity }))
+    );
+
+    const remainingOwnedByName = new Map(ownedByName);
+    const missingForVal = dCards
+      .map((c) => {
+        const key = c.cardName.trim().toLowerCase();
+        const basicE = isBasicEnergy({
+          name: c.cardName,
+          supertype: c.supertype,
+          subtypes: c.subtypes,
+        });
+        if (basicE && user.assumeUnlimitedBasicEnergy) {
+          return { pricing: c.pricing, quantity: 0 };
+        }
+        const avail = remainingOwnedByName.get(key) ?? 0;
+        const used = Math.min(c.quantity, avail);
+        remainingOwnedByName.set(key, Math.max(0, avail - used));
+        return { pricing: c.pricing, quantity: Math.max(0, c.quantity - used) };
+      })
+      .filter((x) => x.quantity > 0);
+
+    const missingValuation = aggregateValuation(missingForVal);
+
     return {
       ...d,
       totalCards,
@@ -183,6 +210,8 @@ export async function GET() {
       isReadyToBuild: totalCards === 60 && ownedPlayableCopies >= totalCards,
       overlapCount: deckOverlaps.length,
       consistency,
+      deckValuation,
+      missingValuation,
     };
   });
 

@@ -58,6 +58,7 @@ export async function runWeeklySync(): Promise<WeeklySyncResult> {
     let newSetsCount = 0;
     let newCardsCount = 0;
     let fingerprintsIndexed = 0;
+    let pricesUpdated = 0;
     let rulesUpdated = false;
     let metaDecksUpdated = 0;
 
@@ -79,6 +80,7 @@ export async function runWeeklySync(): Promise<WeeklySyncResult> {
       newSetsCount = catStats.newSetsCount;
       newCardsCount = catStats.newCardsCount;
       fingerprintsIndexed = catStats.fingerprintsIndexed;
+      pricesUpdated = catStats.pricesUpdated;
     } catch (err) {
       errors.push(`Catalog sync error: ${String(err)}`);
     }
@@ -99,7 +101,7 @@ export async function runWeeklySync(): Promise<WeeklySyncResult> {
 
     const summary =
       errors.length === 0
-        ? `Synced ${newSetsCount} new sets, ${newCardsCount} new cards, ${fingerprintsIndexed} visual fingerprints, format rules, and ${metaDecksUpdated} meta decks.`
+        ? `Synced ${newSetsCount} new sets, ${newCardsCount} new cards, ${pricesUpdated} card prices, ${fingerprintsIndexed} visual fingerprints, format rules, and ${metaDecksUpdated} meta decks.`
         : `Completed with warnings: ${errors.join(" | ")}`;
 
     if (runRow) {

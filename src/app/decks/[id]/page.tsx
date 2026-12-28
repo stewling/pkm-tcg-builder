@@ -30,7 +30,14 @@ import {
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
 import { HoloCard, isCardHolographic } from "@/components/HoloCard";
-import type { CardAbility, CardAttack, DeckPlayGuide } from "@/db/schema";
+import { formatGbp, type ValuationSummary } from "@/lib/pricing";
+import type {
+  CardAbility,
+  CardAttack,
+  CardPriceRange,
+  CardPricing,
+  DeckPlayGuide,
+} from "@/db/schema";
 import type {
   CardOverlapAlert,
   DeckConsistencyStats,
@@ -61,6 +68,10 @@ interface DeckCardRow {
   rulesText?: string | null;
   thumbUrl: string;
   highResUrl?: string;
+  pricing?: CardPricing | null;
+  unitPrice?: CardPriceRange | null;
+  lineAvgGbp?: number | null;
+  missingAvgGbp?: number | null;
   ownedUngraded: number;
   missingQty: number;
   gradedOnlyNotice: string | null;
@@ -86,6 +97,8 @@ interface DeckDetailPayload {
   consistency: DeckConsistencyStats;
   playability: DeckPlayabilityReport;
   overlapAlerts: CardOverlapAlert[];
+  deckValuation?: ValuationSummary;
+  missingValuation?: ValuationSummary;
   ptcglExport: string;
 }
 
@@ -129,6 +142,7 @@ export default function DeckDetailPage({
       rulesText: c.rulesText ?? null,
       thumbUrl: c.thumbUrl,
       highResUrl: c.highResUrl || c.thumbUrl,
+      pricing: c.pricing ?? null,
       ownedUngraded: c.ownedUngraded,
     });
   };
@@ -282,6 +296,8 @@ export default function DeckDetailPage({
     consistency,
     playability,
     overlapAlerts,
+    deckValuation,
+    missingValuation,
     ptcglExport,
   } = data;
   const missingCards = cards.filter((c) => c.missingQty > 0);
@@ -474,6 +490,59 @@ export default function DeckDetailPage({
           </div>
         </div>
 
+        {/* Deck Valuation Strip (Full Deck Value + Cost to Buy Missing Cards) */}
+        {deckValuation && deckValuation.pricedCopies > 0 && (
+          <div
+            className="rounded-xl p-3 border flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{
+              backgroundColor: "var(--surface-2)",
+              borderColor: "color-mix(in srgb, var(--success) 40%, var(--border))",
+            }}
+          >
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                Est. Deck Value:{" "}
+                <span style={{ color: "var(--success)" }}>
+                  {formatGbp(deckValuation.avgGbp)}
+                </span>{" "}
+                <span className="font-normal opacity-75">
+                  (Min {formatGbp(deckValuation.lowGbp)} – Max{" "}
+                  {formatGbp(deckValuation.highGbp)})
+                </span>
+              </div>
+              <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                {deckValuation.pricedCopies}/{deckValuation.totalCopies} deck cards priced in UK GBP
+              </div>
+            </div>
+
+            {missingCards.length > 0 &&
+            missingValuation &&
+            missingValuation.pricedCopies > 0 ? (
+              <div className="text-right">
+                <div className="text-[10px] uppercase font-semibold opacity-70">
+                  Cost to Complete
+                </div>
+                <div
+                  className="text-base font-extrabold"
+                  style={{ color: "var(--warning)" }}
+                >
+                  ~{formatGbp(missingValuation.avgGbp)}
+                </div>
+              </div>
+            ) : missingCards.length === 0 ? (
+              <span
+                className="px-2.5 py-1 rounded-full font-bold text-[11px]"
+                style={{
+                  backgroundColor: "rgba(16, 185, 129, 0.16)",
+                  color: "var(--success)",
+                }}
+              >
+                All Cards Owned (£0.00 needed)
+              </span>
+            ) : null}
+          </div>
+        )}
+
         {/* Playability Warning Banner (Legal != Playable!) */}
         {playability && playability.issues.length > 0 && (
           <div
@@ -594,6 +663,18 @@ export default function DeckDetailPage({
                     <span className="opacity-70">
                       ({c.setName} #{c.localId})
                     </span>
+                    {c.unitPrice?.avgGbp !== null &&
+                      c.unitPrice?.avgGbp !== undefined && (
+                        <span
+                          className="ml-1.5 font-bold"
+                          style={{ color: "var(--success)" }}
+                        >
+                          · {formatGbp(c.unitPrice.avgGbp)} ea
+                          {c.missingQty > 1 && c.missingAvgGbp !== null
+                            ? ` (~${formatGbp(c.missingAvgGbp)})`
+                            : ""}
+                        </span>
+                      )}
                     {c.gradedOnlyNotice && (
                       <div
                         className="text-[11px] font-medium mt-0.5"
@@ -836,6 +917,18 @@ export default function DeckDetailPage({
                         <div className="opacity-70 truncate text-[11px]">
                           {c.setName} #{c.localId}
                           {c.roleLabel ? ` · ${c.roleLabel}` : ""}
+                          {c.unitPrice?.avgGbp !== null &&
+                            c.unitPrice?.avgGbp !== undefined && (
+                              <span
+                                className="font-semibold ml-1"
+                                style={{ color: "var(--success)" }}
+                              >
+                                · {formatGbp(c.unitPrice.avgGbp)}
+                                {c.quantity > 1 && c.lineAvgGbp !== null
+                                  ? ` (${formatGbp(c.lineAvgGbp)})`
+                                  : ""}
+                              </span>
+                            )}
                         </div>
                         {c.missingQty > 0 && (
                           <span

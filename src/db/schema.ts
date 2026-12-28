@@ -36,6 +36,22 @@ export interface CardVariants {
   wPromo?: boolean;
 }
 
+export interface CardPriceRange {
+  lowGbp: number | null;
+  avgGbp: number | null;
+  highGbp: number | null;
+}
+
+export interface CardPricing {
+  currency: "GBP";
+  source: "cardmarket" | "tcgplayer" | "mixed";
+  updatedAt: string;
+  lowGbp: number | null;
+  avgGbp: number | null;
+  highGbp: number | null;
+  variants?: Record<string, CardPriceRange>;
+}
+
 export interface DeckPlayGuide {
   winCondition: string;
   setupTurns: string[];
@@ -160,6 +176,8 @@ export const cards = pgTable(
     imageLarge: text("image_large").default(""),
     localThumbPath: text("local_thumb_path").default(""),
     localHighResPath: text("local_high_res_path").default(""),
+    pricing: jsonb("pricing").$type<CardPricing | null>(),
+    priceAvgPence: integer("price_avg_pence"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -169,6 +187,7 @@ export const cards = pgTable(
     index("cards_name_idx").on(t.name),
     index("cards_local_id_idx").on(t.localId),
     index("cards_supertype_idx").on(t.supertype),
+    index("cards_price_avg_pence_idx").on(t.priceAvgPence),
   ]
 );
 

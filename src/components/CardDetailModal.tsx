@@ -5,7 +5,8 @@ import { Award, FolderHeart, Heart, Lock, Plus, ShieldAlert, Star, X } from "luc
 import { UkSinglesLinks } from "./UkSinglesLinks";
 import { EnergyBadge, EnergyCost } from "./EnergyBadge";
 import { HoloCard, isCardHolographic } from "./HoloCard";
-import type { CardAbility, CardAttack } from "@/db/schema";
+import { PriceRangeBox } from "./PriceTag";
+import type { CardAbility, CardAttack, CardPricing } from "@/db/schema";
 
 export interface ExplorerCard {
   id: string;
@@ -29,6 +30,7 @@ export interface ExplorerCard {
   rulesText?: string | null;
   thumbUrl: string;
   highResUrl: string;
+  pricing?: CardPricing | null;
   ownedUngraded?: number;
   ownedGraded?: number;
   inWishlist?: boolean;
@@ -482,6 +484,9 @@ export function CardDetailModal({
                 </p>
               )}
             </div>
+
+            {/* UK Market Price (Min / Average / Max in GBP) */}
+            <PriceRangeBox pricing={card.pricing} variant={variant} />
 
             {/* Buy UK Singles Links */}
             <div className="space-y-1.5">

@@ -15,6 +15,11 @@ import {
   toCardThumbUrl,
   toMediaUrl,
 } from "@/lib/media-cache";
+import {
+  aggregateValuation,
+  resolveCardPriceRange,
+  round2,
+} from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -130,6 +135,7 @@ export async function GET(req: NextRequest) {
       imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
       localHighResPath: cards.localHighResPath,
+      pricing: cards.pricing,
     })
     .from(collectionItems)
     .innerJoin(cards, eq(collectionItems.cardId, cards.id))
@@ -161,9 +167,18 @@ export async function GET(req: NextRequest) {
     if (r.isFavorite) favoritesCount += 1;
     uniqueCardIds.add(r.cardId);
 
+    const unitPrice = resolveCardPriceRange(r.pricing, r.variant);
+    const totalAvgGbp =
+      unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
+        ? round2(unitPrice.avgGbp * r.quantity)
+        : null;
+
     return {
       ...r,
       isDeckExcluded,
+      pricing: r.pricing ?? null,
+      unitPrice,
+      totalAvgGbp,
       thumbUrl: toCardThumbUrl({
         setId: r.setId,
         cardId: r.cardId,
@@ -180,6 +195,14 @@ export async function GET(req: NextRequest) {
     };
   });
 
+  const valuation = aggregateValuation(
+    rows.map((r) => ({
+      pricing: r.pricing,
+      quantity: r.quantity,
+      variant: r.variant,
+    }))
+  );
+
   return NextResponse.json({
     items: mapped,
     summary: {
@@ -189,6 +212,7 @@ export async function GET(req: NextRequest) {
       collectorOnlyCards,
       favoritesCount,
       uniqueCards: uniqueCardIds.size,
+      valuation,
     },
   });
 }

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
-import { collectionItems, customCollections } from "@/db/schema";
+import { cards, collectionItems, customCollections } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
+import { aggregateValuation } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -24,27 +25,46 @@ export async function GET() {
   const { user, error } = await requireUser();
   if (error) return error;
 
-  const list = await db
-    .select({
-      id: customCollections.id,
-      name: customCollections.name,
-      description: customCollections.description,
-      excludeFromDecks: customCollections.excludeFromDecks,
-      createdAt: customCollections.createdAt,
-      entryCount: sql<number>`count(${collectionItems.id})::int`,
-      totalCards: sql<number>`coalesce(sum(${collectionItems.quantity}), 0)::int`,
-    })
+  const cols = await db
+    .select()
     .from(customCollections)
-    .leftJoin(
-      collectionItems,
-      and(
-        eq(collectionItems.customCollectionId, customCollections.id),
-        eq(collectionItems.userId, user.id)
-      )
-    )
     .where(eq(customCollections.userId, user.id))
-    .groupBy(customCollections.id)
     .orderBy(desc(customCollections.createdAt));
+
+  const assignedItems = await db
+    .select({
+      customCollectionId: collectionItems.customCollectionId,
+      quantity: collectionItems.quantity,
+      variant: collectionItems.variant,
+      pricing: cards.pricing,
+    })
+    .from(collectionItems)
+    .innerJoin(cards, eq(collectionItems.cardId, cards.id))
+    .where(
+      and(
+        eq(collectionItems.userId, user.id),
+        isNotNull(collectionItems.customCollectionId)
+      )
+    );
+
+  const byCol = new Map<string, typeof assignedItems>();
+  for (const row of assignedItems) {
+    if (!row.customCollectionId) continue;
+    const arr = byCol.get(row.customCollectionId) ?? [];
+    arr.push(row);
+    byCol.set(row.customCollectionId, arr);
+  }
+
+  const list = cols.map((c) => {
+    const items = byCol.get(c.id) ?? [];
+    const valuation = aggregateValuation(items);
+    return {
+      ...c,
+      entryCount: items.length,
+      totalCards: items.reduce((s, i) => s + i.quantity, 0),
+      valuation,
+    };
+  });
 
   return NextResponse.json({ collections: list });
 }

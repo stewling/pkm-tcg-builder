@@ -16,6 +16,7 @@ import {
   type ExplorerCard,
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
+import { formatGbp } from "@/lib/pricing";
 
 interface SetOption {
   id: string;
@@ -506,11 +507,23 @@ export default function CardsExplorerPage() {
                     )}
                     <span className="truncate">{card.name}</span>
                   </div>
-                  <div
-                    className="text-[11px] truncate"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {card.setName} · #{card.localId}
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className="text-[11px] truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {card.setName} · #{card.localId}
+                    </span>
+                    {card.pricing?.avgGbp !== null &&
+                      card.pricing?.avgGbp !== undefined && (
+                        <span
+                          className="text-[11px] font-bold shrink-0"
+                          style={{ color: "var(--success)" }}
+                          title={`Min ${formatGbp(card.pricing.lowGbp)} · Avg ${formatGbp(card.pricing.avgGbp)} · Max ${formatGbp(card.pricing.highGbp)}`}
+                        >
+                          {formatGbp(card.pricing.avgGbp)}
+                        </span>
+                      )}
                   </div>
                 </div>
               </button>
