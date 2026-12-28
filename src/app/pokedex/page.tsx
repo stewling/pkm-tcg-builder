@@ -166,7 +166,7 @@ export default function PokedexPage() {
     };
   }, [activeSpecies, inspectCard]);
 
-  // Load UK catalog cards for the currently opened Pokémon species so user can browse/add cards right from Pokédex
+  // Load exact UK catalog cards for the currently opened Pokémon species (boundary-safe by dexId)
   useEffect(() => {
     if (!activeSpecies) {
       setCatalogMatches([]);
@@ -174,14 +174,8 @@ export default function PokedexPage() {
     }
     let cancelled = false;
     setCatalogLoading(true);
-    const searchTerm = activeSpecies.name
-      .replace(/[♀♂]/g, "")
-      .replace(/’/g, "'")
-      .trim();
 
-    fetch(
-      `/api/cards?q=${encodeURIComponent(searchTerm)}&supertype=Pokemon&limit=12`
-    )
+    fetch(`/api/cards?dexId=${activeSpecies.dexId}&limit=24`)
       .then((r) => (r.ok ? r.json() : { cards: [] }))
       .then((d) => {
         if (!cancelled) setCatalogMatches(d.cards ?? []);
@@ -788,9 +782,7 @@ export default function PokedexPage() {
                   UK Cards Featuring {activeSpecies.name}
                 </h3>
                 <Link
-                  href={`/cards?q=${encodeURIComponent(
-                    activeSpecies.name.replace(/[♀♂]/g, "").replace(/’/g, "'")
-                  )}`}
+                  href={`/cards?dexId=${activeSpecies.dexId}`}
                   className="text-xs font-semibold inline-flex items-center gap-1 underline"
                   style={{ color: "var(--accent)" }}
                 >

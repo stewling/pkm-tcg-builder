@@ -8,6 +8,7 @@ import {
   toCardThumbUrl,
   toMediaUrl,
 } from "@/lib/media-cache";
+import { matchCardNameToDexIds, NATIONAL_POKEDEX } from "@/lib/pokedex";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +17,13 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
 
   const q = (sp.get("q") ?? "").trim();
+  const dexIdParam = Number.parseInt(sp.get("dexId") ?? "", 10);
+  const dexSpecies =
+    Number.isFinite(dexIdParam) && dexIdParam >= 1 && dexIdParam <= 1025
+      ? NATIONAL_POKEDEX.find((s) => s.dexId === dexIdParam) ?? null
+      : null;
   const setId = (sp.get("setId") ?? "").trim();
-  const supertype = (sp.get("supertype") ?? "").trim();
+  const supertype = dexSpecies ? "Pokemon" : (sp.get("supertype") ?? "").trim();
   const typeFilter = (sp.get("type") ?? "").trim();
   const regulationMark = (sp.get("regulationMark") ?? "").trim();
   const hideOwned = sp.get("hideOwned") === "true";
@@ -51,6 +57,19 @@ export async function GET(req: NextRequest) {
     conditions.push(
       sql`NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = ${user.id} AND ci.card_id = ${cards.id} AND ci.quantity > 0)`
     );
+  }
+
+  // Exact National Pokedex species filter (prevents "Mew" from matching "Mewtwo", "Paras" from "Parasect", etc.)
+  if (dexSpecies) {
+    const cleanToken = dexSpecies.name
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[♀♂]/g, "")
+      .replace(/[’`]/g, "'")
+      .trim();
+    const primaryWord =
+      cleanToken.split(/[\s-]+/).find((w) => w.length >= 2) ?? cleanToken;
+    conditions.push(ilike(cards.name, `%${primaryWord}%`));
   }
 
   // Smart shorthand lookup: e.g. "SVI 125", "sv03 125", "125/197", or name/text search
@@ -89,7 +108,7 @@ export async function GET(req: NextRequest) {
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-  const rows = await db
+  const baseQuery = db
     .select({
       id: cards.id,
       setId: cards.setId,
@@ -134,15 +153,27 @@ export async function GET(req: NextRequest) {
             sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
             asc(cards.localId),
           ])
-    )
-    .limit(limit)
-    .offset(offset);
+    );
 
-  const [{ total }] = await db
-    .select({ total: sql<number>`count(*)::int` })
-    .from(cards)
-    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-    .where(whereClause);
+  let rows;
+  let total = 0;
+
+  if (dexSpecies) {
+    const candidates = await baseQuery.limit(1000);
+    const exactMatches = candidates.filter((r) =>
+      matchCardNameToDexIds(r.name, r.supertype).includes(dexSpecies.dexId)
+    );
+    total = exactMatches.length;
+    rows = exactMatches.slice(offset, offset + limit);
+  } else {
+    rows = await baseQuery.limit(limit).offset(offset);
+    const [countRow] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(cards)
+      .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+      .where(whereClause);
+    total = countRow?.total ?? 0;
+  }
 
   // Attach logged-in user's owned (ungraded + graded) and wishlist flags
   const ownedMap = new Map<string, { ungraded: number; graded: number }>();
@@ -184,6 +215,9 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json({
+    dexSpecies: dexSpecies
+      ? { dexId: dexSpecies.dexId, name: dexSpecies.name }
+      : null,
     cards: rows.map((r) => ({
       ...r,
       thumbUrl: toCardThumbUrl({

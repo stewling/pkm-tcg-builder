@@ -44,6 +44,8 @@ const TYPES = [
 
 export default function CardsExplorerPage() {
   const [query, setQuery] = useState("");
+  const [dexId, setDexId] = useState<number | null>(null);
+  const [dexSpeciesName, setDexSpeciesName] = useState<string | null>(null);
   const [setId, setSetId] = useState("");
   const [supertype, setSupertype] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -79,8 +81,12 @@ export default function CardsExplorerPage() {
     const sp = new URLSearchParams(window.location.search);
     const initialQ = sp.get("q");
     const initialSet = sp.get("setId");
+    const initialDex = Number.parseInt(sp.get("dexId") ?? "", 10);
     if (initialQ) setQuery(initialQ);
     if (initialSet) setSetId(initialSet);
+    if (Number.isFinite(initialDex) && initialDex >= 1 && initialDex <= 1025) {
+      setDexId(initialDex);
+    }
 
     fetch("/api/cards/sets")
       .then((r) => (r.ok ? r.json() : null))
@@ -101,6 +107,7 @@ export default function CardsExplorerPage() {
         limit: showAllMode ? "500" : "24",
       });
       if (query.trim()) params.set("q", query.trim());
+      if (dexId) params.set("dexId", String(dexId));
       if (setId) params.set("setId", setId);
       if (supertype) params.set("supertype", supertype);
       if (typeFilter) params.set("type", typeFilter);
@@ -111,12 +118,13 @@ export default function CardsExplorerPage() {
       if (!res.ok) return;
       const data = await res.json();
       setCards(data.cards ?? []);
+      setDexSpeciesName(data.dexSpecies?.name ?? null);
       setTotal(data.pagination?.total ?? 0);
       setTotalPages(data.pagination?.totalPages ?? 1);
     } finally {
       setLoading(false);
     }
-  }, [page, query, setId, supertype, typeFilter, showAllMode, hideOwned]);
+  }, [page, query, dexId, setId, supertype, typeFilter, showAllMode, hideOwned]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -300,6 +308,28 @@ export default function CardsExplorerPage() {
 
       {/* Filters */}
       <div className="card-surface p-3.5 space-y-3">
+        {dexId && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs" style={{ backgroundColor: "var(--surface-2)" }}>
+            <span>
+              <strong>Exact Pokédex Species Filter:</strong>{" "}
+              #{String(dexId).padStart(4, "0")} {dexSpeciesName ?? ""} (excludes similarly named Pokémon)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDexId(null);
+                setDexSpeciesName(null);
+                setPage(1);
+                window.history.replaceState(null, "", "/cards");
+              }}
+              className="inline-flex items-center gap-1 font-semibold underline"
+              style={{ color: "var(--accent)" }}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          </div>
+        )}
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
           <input

@@ -1,4 +1,5 @@
-import { eq, sql } from "drizzle-orm";
+import fs from "node:fs/promises";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cardFingerprints,
@@ -13,6 +14,7 @@ import { computeRoleTags } from "@/lib/role-tagger";
 import {
   downloadAndCacheImage,
   fileExists,
+  getCardHighResRelativePath,
   getCardThumbRelativePath,
   getPokedexArtworkRelativePath,
   getPokedexRemoteArtworkUrl,
@@ -105,6 +107,107 @@ async function fetchPtcgJson<T>(url: string, retries = 1): Promise<T | null> {
     }
   }
   return null;
+}
+
+export function isSubsetOrPromoSetName(setName: string): boolean {
+  return /gallery|vault|classic|shiny|promo|radiant|subset|mcdonald|celebration|pop\b/i.test(
+    setName
+  );
+}
+
+/**
+ * Limitless TCG CDN uses strictly numeric main-set card numbers (e.g. CRZ_022_R_EN_SM.png).
+ * Prefix-numbered cards like GG22 (Galarian Gallery), TG05 (Trainer Gallery), SV042 (Shiny Vault),
+ * RC10 (Radiant Collection), or SWSH001 (Promos) must NEVER have their prefix stripped for Limitless,
+ * otherwise e.g. Ditto #GG22 would wrongly receive Simisear V #022!
+ */
+export function isSafeForLimitlessCdnFallback(
+  setName: string,
+  localId: string
+): boolean {
+  if (isSubsetOrPromoSetName(setName)) return false;
+  return /^[0-9]+$/.test(localId.trim());
+}
+
+export function isMismatchedLimitlessUrl(
+  imageUrl: string | null | undefined,
+  setName: string,
+  localId: string
+): boolean {
+  if (!imageUrl || !imageUrl.toLowerCase().includes("limitlesstcg")) {
+    return false;
+  }
+  return !isSafeForLimitlessCdnFallback(setName, localId);
+}
+
+/**
+ * Self-healing cleanup: purges any card whose artwork was previously polluted by
+ * stripping non-numeric prefixes (GG/TG/SV/RC/Promo) into a main-set Limitless CDN URL,
+ * deleting its stale cached WebP files & fingerprint so Pass A/C restore the true artwork.
+ */
+async function purgeMismatchedLimitlessArtwork(): Promise<number> {
+  const candidates = await db
+    .select({
+      id: cards.id,
+      setId: cards.setId,
+      localId: cards.localId,
+      imageSmall: cards.imageSmall,
+      imageLarge: cards.imageLarge,
+      localThumbPath: cards.localThumbPath,
+      localHighResPath: cards.localHighResPath,
+      setName: cardSets.name,
+    })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .where(
+      sql`${cards.imageSmall} ILIKE '%limitlesstcg%' OR ${cards.imageLarge} ILIKE '%limitlesstcg%'`
+    );
+
+  const polluted = candidates.filter(
+    (c) =>
+      isMismatchedLimitlessUrl(c.imageSmall, c.setName, c.localId) ||
+      isMismatchedLimitlessUrl(c.imageLarge, c.setName, c.localId)
+  );
+
+  if (polluted.length === 0) return 0;
+
+  console.log(
+    `[sync:artwork-repair] Purging ${polluted.length} mismatched subset/prefix Limitless CDN artworks so true card scans can be restored...`
+  );
+
+  const ids = polluted.map((c) => c.id);
+  await db
+    .delete(cardFingerprints)
+    .where(inArray(cardFingerprints.cardId, ids));
+
+  for (const row of polluted) {
+    const relPaths = new Set<string>([
+      getCardThumbRelativePath(row.setId, row.id),
+      getCardHighResRelativePath(row.setId, row.id),
+    ]);
+    if (row.localThumbPath) relPaths.add(row.localThumbPath);
+    if (row.localHighResPath) relPaths.add(row.localHighResPath);
+
+    for (const rel of relPaths) {
+      const abs = resolveSafeMediaPath(rel.split("/"));
+      if (abs) {
+        await fs.unlink(abs).catch(() => {});
+      }
+    }
+  }
+
+  await db
+    .update(cards)
+    .set({
+      imageSmall: "",
+      imageLarge: "",
+      localThumbPath: "",
+      localHighResPath: "",
+      updatedAt: new Date(),
+    })
+    .where(inArray(cards.id, ids));
+
+  return polluted.length;
 }
 
 function setWordSimilarity(a: string, b: string): number {
@@ -422,11 +525,20 @@ async function enrichMissingArtworkFromExternalSources(): Promise<number> {
           });
         }
 
-        // Priority 3: Pure number match ONLY when the matched card's name wasn't mismatched on a Classic subset
+        // Priority 3: Pure number match ONLY when the matched card shares a name prefix/word
+        // (prevents mismatched subset/main numbering from putting one Pokemon's art on another)
         if (!match && !isSubsetTarget) {
           const numCandidate = byNum.get(cleanNum);
           if (numCandidate && !usedRefIds.has(numCandidate.id)) {
-            match = numCandidate;
+            const cNorm = normalizeCardName(numCandidate.name);
+            const namesPlausiblyMatch =
+              normName.length >= 3 &&
+              cNorm.length >= 3 &&
+              (cNorm.startsWith(normName.slice(0, 3)) ||
+                normName.startsWith(cNorm.slice(0, 3)));
+            if (namesPlausiblyMatch) {
+              match = numCandidate;
+            }
           }
         }
 
@@ -459,30 +571,32 @@ async function enrichMissingArtworkFromExternalSources(): Promise<number> {
     }
   }
 
-  // 2) Limitless TCG CDN fallback for any still-missing cards that have a standard 3/4-letter ptcgoCode
+  // 2) Limitless TCG CDN fallback ONLY for truly missing main-set cards with strictly numeric localIds
   const stillMissingWithCode = await db
     .select({
       id: cards.id,
       localId: cards.localId,
       ptcgoCode: cardSets.ptcgoCode,
+      setName: cardSets.name,
     })
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-    .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
     .where(
-      sql`${cardSets.ptcgoCode} <> '' AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL OR (${cards.localThumbPath} = '' AND ${cardFingerprints.cardId} IS NULL))`
+      sql`${cardSets.ptcgoCode} <> '' AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL)`
     )
     .orderBy(sql`${cardSets.releaseDate} DESC`)
     .limit(200);
 
-  if (stillMissingWithCode.length > 0) {
+  const safeLimitlessRows = stillMissingWithCode.filter((row) =>
+    isSafeForLimitlessCdnFallback(row.setName, row.localId)
+  );
+
+  if (safeLimitlessRows.length > 0) {
     let limitlessFixed = 0;
-    await runWithConcurrency(stillMissingWithCode, 8, async (row) => {
+    await runWithConcurrency(safeLimitlessRows, 8, async (row) => {
       const code = (row.ptcgoCode ?? "").trim().toUpperCase();
       if (!/^[A-Z0-9]{2,5}$/.test(code)) return;
-      const numDigits = row.localId.replace(/[^0-9]/g, "");
-      if (!numDigits) return;
-      const padded = numDigits.padStart(3, "0");
+      const padded = row.localId.trim().padStart(3, "0");
       const smallUrl = `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_SM.png`;
       const largeUrl = `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_LG.png`;
 
@@ -1172,6 +1286,13 @@ export async function syncUkCatalog(options?: {
       sql`${cardSets.series} = 'Pokémon TCG Pocket' OR NOT EXISTS (SELECT 1 FROM cards WHERE cards.set_id = ${cardSets.id})`
     )
     .catch(() => {});
+
+  // Pass A0: Auto-heal any subset/prefix cards (e.g. GG22, TG05, SV042) previously polluted by Limitless CDN
+  try {
+    await purgeMismatchedLimitlessArtwork();
+  } catch (err) {
+    console.warn("[sync:artwork-repair] Warning:", String(err));
+  }
 
   // Pass A: Re-check existing UK sets on TCGdex for newly uploaded card scans & set logos
   try {
