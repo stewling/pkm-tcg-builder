@@ -19,7 +19,7 @@ const bulkItemSchema = z.object({
 });
 
 const bulkPayloadSchema = z.object({
-  items: z.array(bulkItemSchema).min(1).max(500),
+  items: z.array(bulkItemSchema).min(1).max(1000),
 });
 
 export async function POST(req: NextRequest) {

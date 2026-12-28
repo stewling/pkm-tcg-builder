@@ -17,11 +17,16 @@ export async function GET(req: NextRequest) {
   const typeFilter = (sp.get("type") ?? "").trim();
   const regulationMark = (sp.get("regulationMark") ?? "").trim();
   const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(
-    60,
-    Math.max(1, Number.parseInt(sp.get("limit") ?? "24", 10) || 24)
-  );
-  const offset = (page - 1) * limit;
+  const showAll = sp.get("showAll") === "true" || Boolean(setId);
+  const requestedLimit = Number.parseInt(sp.get("limit") ?? "24", 10) || 24;
+  // When viewing a specific UK set, return all cards in the set (no pagination).
+  // When viewing All UK Sets with showAll=true, cap at 500 to keep mobile browsers fast.
+  const limit = setId
+    ? 1000
+    : showAll
+      ? Math.min(500, Math.max(24, requestedLimit))
+      : Math.min(60, Math.max(1, requestedLimit));
+  const offset = showAll ? 0 : (page - 1) * limit;
 
   const conditions = [];
 
@@ -107,9 +112,17 @@ export async function GET(req: NextRequest) {
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(whereClause)
     .orderBy(
-      sql`CASE WHEN ${cards.localThumbPath} <> '' OR ${cards.imageSmall} <> '' THEN 0 ELSE 1 END`,
-      desc(cardSets.releaseDate),
-      asc(cards.localId)
+      ...(setId
+        ? [
+            sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
+            asc(cards.localId),
+          ]
+        : [
+            sql`CASE WHEN ${cards.localThumbPath} <> '' OR ${cards.imageSmall} <> '' THEN 0 ELSE 1 END`,
+            desc(cardSets.releaseDate),
+            sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
+            asc(cards.localId),
+          ])
     )
     .limit(limit)
     .offset(offset);
@@ -172,10 +185,11 @@ export async function GET(req: NextRequest) {
       inWishlist: wishSet.has(r.id),
     })),
     pagination: {
-      page,
+      page: showAll ? 1 : page,
       limit,
       total,
-      totalPages: Math.ceil(total / limit),
+      totalPages: showAll ? 1 : Math.ceil(total / limit),
+      showingAll: showAll,
     },
   });
 }
