@@ -16,7 +16,7 @@ import {
   scoreThumbTemplateMatch,
   scoreVisualMatch,
 } from "@/lib/scanner/fingerprint";
-import { runLocalCardOcr } from "@/lib/scanner/ocr";
+import { parseOcrFields, runLocalCardOcr } from "@/lib/scanner/ocr";
 
 export type LocalOcrHints = Awaited<ReturnType<typeof runLocalCardOcr>>;
 
@@ -522,6 +522,12 @@ export async function matchSingleCardLocally(
     fastMode?: boolean;
     includeBodyOcr?: boolean;
     limit?: number;
+    /** Optional on-device OCR text supplied by the native Android ML Kit scanner (~30ms NPU OCR!) */
+    clientOcr?: {
+      headerText?: string;
+      footerText?: string;
+      bodyText?: string;
+    } | null;
   }
 ): Promise<LocalCardMatchOutput> {
   const rawCropped = options?.skipAutoCrop
@@ -571,8 +577,33 @@ export async function matchSingleCardLocally(
   };
   let ocrScores = new Map<string, number>();
 
-  // Only skip OCR in fastMode when visual fingerprint is a near-exact lock (>= 0.84)
-  if (!options?.fastMode || bestVisual < 0.84) {
+  // Prefer ultra-fast on-device Android ML Kit OCR when provided; otherwise run server Tesseract.js
+  const hasClientOcr = Boolean(
+    options?.clientOcr &&
+      (options.clientOcr.headerText?.trim() ||
+        options.clientOcr.footerText?.trim())
+  );
+
+  if (hasClientOcr && options?.clientOcr) {
+    const hdr = (options.clientOcr.headerText ?? "").trim();
+    const ftr = (options.clientOcr.footerText ?? "").trim();
+    const body = (options.clientOcr.bodyText ?? "").trim();
+    const parsed = parseOcrFields(hdr, ftr, body);
+    localOcr = {
+      rawHeaderText: hdr,
+      rawFooterText: ftr,
+      rawBodyText: body,
+      ...parsed,
+    };
+    ocrScores = await queryCandidatesFromTextHints({
+      name: localOcr.guessedName,
+      number: localOcr.guessedNumber,
+      setTotal: localOcr.guessedSetTotal,
+      hp: localOcr.guessedHp,
+      setHint: localOcr.guessedSetCode,
+      bodyText: localOcr.rawBodyText,
+    });
+  } else if (!options?.fastMode || bestVisual < 0.84) {
     localOcr = await runLocalCardOcr(cropped, {
       includeBodyOcr: options?.includeBodyOcr ?? true,
     });

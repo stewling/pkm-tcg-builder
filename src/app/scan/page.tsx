@@ -219,6 +219,7 @@ export default function ScannerPage() {
   const [torchOn, setTorchOn] = useState(false);
   const [focusPulse, setFocusPulse] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [hasNativeAndroidScanner, setHasNativeAndroidScanner] = useState(false);
 
   // Single-card manual capture & live overlay state
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
@@ -276,6 +277,18 @@ export default function ScannerPage() {
     useState<PreGradeResponseData | null>(null);
 
   useEffect(() => {
+    const bridge = (
+      window as unknown as {
+        PkmNativeScanner?: {
+          isAvailable?: () => boolean;
+          openScanner?: (mode: string) => void;
+        };
+      }
+    ).PkmNativeScanner;
+    if (bridge?.isAvailable?.()) {
+      setHasNativeAndroidScanner(true);
+    }
+
     fetch("/api/custom-collections")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.collections && setCustomCollections(d.collections))
@@ -1276,6 +1289,55 @@ export default function ScannerPage() {
           </button>
         </div>
       </div>
+
+      {/* Native Android CameraX + Google ML Kit Banner (shown inside the Android Companion App) */}
+      {hasNativeAndroidScanner && (
+        <div
+          className="card-surface p-3.5 border flex flex-wrap items-center justify-between gap-2.5 text-xs"
+          style={{
+            backgroundColor: "rgba(16,185,129,0.12)",
+            borderColor: "var(--success)",
+          }}
+        >
+          <div className="space-y-0.5">
+            <div className="font-bold flex items-center gap-1.5" style={{ color: "var(--success)" }}>
+              <Camera className="w-4 h-4" />
+              <span>Native Android CameraX + ML Kit Ready</span>
+            </div>
+            <p className="text-[11px] opacity-85">
+              Use your phone&apos;s native telephoto zoom, tap-to-focus &amp; 30ms on-device ML Kit OCR.
+            </p>
+          </div>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                (
+                  window as unknown as {
+                    PkmNativeScanner?: { openScanner?: (mode: string) => void };
+                  }
+                ).PkmNativeScanner?.openScanner?.("single")
+              }
+              className="btn-primary text-xs px-3 py-1.5"
+            >
+              Native Single
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                (
+                  window as unknown as {
+                    PkmNativeScanner?: { openScanner?: (mode: string) => void };
+                  }
+                ).PkmNativeScanner?.openScanner?.("binder")
+              }
+              className="btn-secondary text-xs px-3 py-1.5"
+            >
+              Native 9-Pocket
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Undoable Quick-Add Toast */}
       {undoToast && (

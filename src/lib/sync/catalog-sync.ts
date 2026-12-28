@@ -3,6 +3,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cardFingerprints,
+  cardPriceHistory,
   cards,
   cardSets,
   collectionItems,
@@ -1608,6 +1609,43 @@ export async function syncUkCatalog(options?: {
             totalAvgPence: snap.totalAvgPence,
             totalPaidPence: snap.totalPaidPence,
             totalCards: snap.totalCards,
+          },
+        });
+    }
+
+    // Record per-card UK GBP price history for owned & wishlisted cards (powers trend sparklines!)
+    const trackedCards = await db
+      .select({ id: cards.id, pricing: cards.pricing })
+      .from(cards)
+      .where(
+        sql`${cards.pricing} IS NOT NULL AND (
+          EXISTS (SELECT 1 FROM collection_items ci WHERE ci.card_id = ${cards.id})
+          OR EXISTS (SELECT 1 FROM wishlist_items wi WHERE wi.card_id = ${cards.id})
+        )`
+      )
+      .limit(2000);
+
+    for (const tc of trackedCards) {
+      const range = resolveCardPriceRange(tc.pricing, "normal");
+      if (range?.avgGbp === null || range?.avgGbp === undefined) continue;
+      await db
+        .insert(cardPriceHistory)
+        .values({
+          cardId: tc.id,
+          snapshotDate: today,
+          avgPence: Math.round(range.avgGbp * 100),
+          lowPence: range.lowGbp !== null ? Math.round(range.lowGbp * 100) : null,
+          highPence:
+            range.highGbp !== null ? Math.round(range.highGbp * 100) : null,
+        })
+        .onConflictDoUpdate({
+          target: [cardPriceHistory.cardId, cardPriceHistory.snapshotDate],
+          set: {
+            avgPence: Math.round(range.avgGbp * 100),
+            lowPence:
+              range.lowGbp !== null ? Math.round(range.lowGbp * 100) : null,
+            highPence:
+              range.highGbp !== null ? Math.round(range.highGbp * 100) : null,
           },
         });
     }

@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, Repeat, Settings } from "lucide-react";
+import { ArrowLeftRight, Repeat, Scale, Settings } from "lucide-react";
+import { TradeCalculator } from "@/components/TradeCalculator";
 
 interface TradeCard {
   cardId: string;
@@ -23,6 +24,9 @@ interface FriendTradeGroup {
 }
 
 export default function TradesPage() {
+  const [tradeTab, setTradeTab] = useState<"calculator" | "friends">(
+    "calculator"
+  );
   const [enabled, setEnabled] = useState(false);
   const [friends, setFriends] = useState<FriendTradeGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,22 +67,63 @@ export default function TradesPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Repeat className="w-6 h-6" style={{ color: "var(--accent)" }} />
-            <span>Friend Trade Matcher</span>
+            <span>Trades &amp; Value Calculator</span>
           </h1>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            Opt-in matching between your Wishlist and opted-in friends&rsquo; spare trade cards on this server.
+            Evaluate face-to-face card swaps in UK GBP or match Wishlists with opted-in friends on this server.
           </p>
         </div>
-        <Link
-          href="/settings"
-          className="btn-secondary inline-flex items-center gap-1.5 text-sm"
-        >
-          <Settings className="w-4 h-4" />
-          <span>Trade Privacy</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-xl p-1 border gap-1"
+            style={{ backgroundColor: "var(--surface)" }}
+          >
+            <button
+              type="button"
+              onClick={() => setTradeTab("calculator")}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+              style={
+                tradeTab === "calculator"
+                  ? {
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }
+                  : { color: "var(--text)" }
+              }
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>Trade Calculator</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTradeTab("friends")}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+              style={
+                tradeTab === "friends"
+                  ? {
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }
+                  : { color: "var(--text)" }
+              }
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Friend Matches ({friends.length})</span>
+            </button>
+          </div>
+          <Link
+            href="/settings"
+            className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3 py-2"
+          >
+            <Settings className="w-4 h-4" />
+            <span>Privacy</span>
+          </Link>
+        </div>
       </div>
 
-      {loading ? (
+      {tradeTab === "calculator" ? (
+        <TradeCalculator />
+      ) : loading ? (
         <div className="py-10 text-center text-sm opacity-70">
           Checking friend trade matches...
         </div>

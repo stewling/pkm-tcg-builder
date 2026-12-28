@@ -36,6 +36,9 @@ export async function POST(req: NextRequest) {
   const requestAiFallback = formData.get("useAiFallback") === "true";
   const fastMode = formData.get("fastMode") === "true";
   const skipAutoCrop = formData.get("skipAutoCrop") === "true";
+  const clientOcrHeader = String(formData.get("clientOcrHeader") ?? "").trim();
+  const clientOcrFooter = String(formData.get("clientOcrFooter") ?? "").trim();
+  const clientOcrBody = String(formData.get("clientOcrBody") ?? "").trim();
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Missing card image" }, { status: 400 });
@@ -70,6 +73,14 @@ export async function POST(req: NextRequest) {
     skipAutoCrop,
     fastMode: fastMode && !requestAiFallback,
     limit: 5,
+    clientOcr:
+      clientOcrHeader || clientOcrFooter
+        ? {
+            headerText: clientOcrHeader,
+            footerText: clientOcrFooter,
+            bodyText: clientOcrBody,
+          }
+        : null,
   });
 
   const { combinedScores, localOcr, topLocalScore } = localMatch;

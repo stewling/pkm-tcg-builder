@@ -23,6 +23,7 @@ const addWishlistSchema = z.union([
     desiredVariant: z.string().trim().max(30).default("any"),
     desiredQuantity: z.number().int().min(1).max(99).default(1),
     priority: z.enum(["high", "normal", "low"]).default("normal"),
+    targetPriceGbp: z.number().min(0).max(100000).nullable().optional(),
     notes: z.string().trim().max(240).optional().default(""),
   }),
   z.object({
@@ -33,6 +34,7 @@ const addWishlistSchema = z.union([
           desiredVariant: z.string().trim().max(30).default("any"),
           desiredQuantity: z.number().int().min(1).max(99).default(1),
           priority: z.enum(["high", "normal", "low"]).default("normal"),
+          targetPriceGbp: z.number().min(0).max(100000).nullable().optional(),
           notes: z.string().trim().max(240).optional().default(""),
         })
       )
@@ -46,6 +48,7 @@ const patchWishlistSchema = z.object({
   desiredVariant: z.string().trim().max(30).optional(),
   desiredQuantity: z.number().int().min(1).max(99).optional(),
   priority: z.enum(["high", "normal", "low"]).optional(),
+  targetPriceGbp: z.number().min(0).max(100000).nullable().optional(),
   notes: z.string().trim().max(240).optional(),
 });
 
@@ -60,6 +63,7 @@ export async function GET() {
       desiredVariant: wishlistItems.desiredVariant,
       desiredQuantity: wishlistItems.desiredQuantity,
       priority: wishlistItems.priority,
+      targetPricePence: wishlistItems.targetPricePence,
       notes: wishlistItems.notes,
       createdAt: wishlistItems.createdAt,
       cardName: cards.name,
@@ -100,33 +104,50 @@ export async function GET() {
     }))
   );
 
+  let underTargetCount = 0;
+  const formattedItems = rows.map((r) => {
+    const unitPrice = resolveCardPriceRange(r.pricing, r.desiredVariant);
+    const targetPriceGbp =
+      r.targetPricePence !== null && r.targetPricePence !== undefined
+        ? round2(r.targetPricePence / 100)
+        : null;
+    const isUnderTarget =
+      targetPriceGbp !== null &&
+      unitPrice?.avgGbp !== null &&
+      unitPrice?.avgGbp !== undefined &&
+      unitPrice.avgGbp <= targetPriceGbp;
+    if (isUnderTarget) underTargetCount += 1;
+
+    return {
+      ...r,
+      targetPriceGbp,
+      isUnderTarget,
+      pricing: r.pricing ?? null,
+      unitPrice,
+      totalAvgGbp:
+        unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
+          ? round2(unitPrice.avgGbp * r.desiredQuantity)
+          : null,
+      thumbUrl: toCardThumbUrl({
+        setId: r.setId,
+        cardId: r.cardId,
+        localThumbPath: r.localThumbPath,
+        imageSmall: r.imageSmall,
+      }),
+      highResUrl:
+        r.imageLarge || r.imageSmall
+          ? toMediaUrl(
+              r.localHighResPath ||
+                getCardHighResRelativePath(r.setId, r.cardId)
+            )
+          : "/card-placeholder.svg",
+    };
+  });
+
   return NextResponse.json({
-    items: rows.map((r) => {
-      const unitPrice = resolveCardPriceRange(r.pricing, r.desiredVariant);
-      return {
-        ...r,
-        pricing: r.pricing ?? null,
-        unitPrice,
-        totalAvgGbp:
-          unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
-            ? round2(unitPrice.avgGbp * r.desiredQuantity)
-            : null,
-        thumbUrl: toCardThumbUrl({
-          setId: r.setId,
-          cardId: r.cardId,
-          localThumbPath: r.localThumbPath,
-          imageSmall: r.imageSmall,
-        }),
-        highResUrl:
-          r.imageLarge || r.imageSmall
-            ? toMediaUrl(
-                r.localHighResPath ||
-                  getCardHighResRelativePath(r.setId, r.cardId)
-              )
-            : "/card-placeholder.svg",
-      };
-    }),
+    items: formattedItems,
     valuation,
+    underTargetCount,
   });
 }
 
@@ -157,6 +178,11 @@ export async function POST(req: NextRequest) {
       .limit(1);
     if (!exists) continue;
 
+    const targetPricePence =
+      item.targetPriceGbp !== undefined && item.targetPriceGbp !== null
+        ? Math.round(item.targetPriceGbp * 100)
+        : null;
+
     await db
       .insert(wishlistItems)
       .values({
@@ -165,6 +191,7 @@ export async function POST(req: NextRequest) {
         desiredVariant: item.desiredVariant,
         desiredQuantity: item.desiredQuantity,
         priority: item.priority,
+        targetPricePence,
         notes: item.notes,
       })
       .onConflictDoUpdate({
@@ -176,6 +203,7 @@ export async function POST(req: NextRequest) {
         set: {
           desiredQuantity: item.desiredQuantity,
           priority: item.priority,
+          ...(item.targetPriceGbp !== undefined ? { targetPricePence } : {}),
           notes: item.notes,
         },
       });
@@ -209,6 +237,12 @@ export async function PATCH(req: NextRequest) {
     updates.desiredQuantity = parsed.data.desiredQuantity;
   }
   if (parsed.data.priority !== undefined) updates.priority = parsed.data.priority;
+  if (parsed.data.targetPriceGbp !== undefined) {
+    updates.targetPricePence =
+      parsed.data.targetPriceGbp === null
+        ? null
+        : Math.round(parsed.data.targetPriceGbp * 100);
+  }
   if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
 
   const [updated] = await db

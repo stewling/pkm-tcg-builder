@@ -10,6 +10,7 @@ import {
   LayoutList,
   Lock,
   Minus,
+  Package,
   PackageOpen,
   Plus,
   Search,
@@ -24,7 +25,12 @@ import {
 } from "@/components/CardDetailModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
 import { HoloCard, isCardHolographic } from "@/components/HoloCard";
-import { ValuationCard } from "@/components/PriceTag";
+import { SlabFrame } from "@/components/SlabFrame";
+import {
+  SealedPortfolioTab,
+  type SealedItemRow,
+  type SealedSummary,
+} from "@/components/SealedPortfolioTab";
 import { formatGbp, type ValuationSummary } from "@/lib/pricing";
 import type {
   CardAbility,
@@ -131,9 +137,19 @@ interface SetProgressRow {
 }
 
 export default function CollectionPage() {
-  const [tab, setTab] = useState<"cards" | "favorites" | "custom" | "sets">(
-    "cards"
-  );
+  const [tab, setTab] = useState<
+    "cards" | "favorites" | "custom" | "sealed" | "sets"
+  >("cards");
+  const [chartRange, setChartRange] = useState<"1W" | "1M" | "3M" | "ALL">("ALL");
+  const [sealedItems, setSealedItems] = useState<SealedItemRow[]>([]);
+  const [sealedSummary, setSealedSummary] = useState<SealedSummary>({
+    totalItems: 0,
+    totalQty: 0,
+    totalEstGbp: 0,
+    totalPaidGbp: 0,
+    gainLossGbp: null,
+    gainLossPct: null,
+  });
   const [items, setItems] = useState<CollectionItemRow[]>([]);
   const [summary, setSummary] = useState<{
     totalCards: number;
@@ -235,11 +251,21 @@ export default function CollectionPage() {
     }
   }, []);
 
+  const loadSealed = useCallback(async () => {
+    const res = await fetch("/api/sealed");
+    if (res.ok) {
+      const data = await res.json();
+      setSealedItems(data.items ?? []);
+      if (data.summary) setSealedSummary(data.summary);
+    }
+  }, []);
+
   useEffect(() => {
     loadCollection();
     loadCustomCollections();
     loadSets();
-  }, [loadCollection, loadCustomCollections, loadSets]);
+    loadSealed();
+  }, [loadCollection, loadCustomCollections, loadSets, loadSealed]);
 
   const patchItem = async (payload: Record<string, unknown>) => {
     await fetch("/api/collection", {
@@ -786,47 +812,63 @@ export default function CollectionPage() {
                       }}
                       className="cursor-pointer focus:outline-none"
                     >
-                      <HoloCard
-                        src={item.thumbUrl}
-                        alt={item.cardName}
-                        holo={holo}
-                        tiltMax={8}
-                        className="w-full aspect-[245/342] rounded-lg"
-                      >
-                        <span
-                          className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] sm:text-xs font-extrabold shadow-md ring-1 ring-white/40"
-                          style={{
-                            backgroundColor: "rgba(15, 23, 42, 0.86)",
-                            color: "#ffffff",
-                          }}
+                      {item.isGraded ? (
+                        <SlabFrame
+                          company={item.gradingCompany}
+                          grade={item.gradeValue}
+                          cardName={item.cardName}
+                          compact
                         >
-                          ×{item.quantity}
-                        </span>
+                          <HoloCard
+                            src={item.thumbUrl}
+                            alt={item.cardName}
+                            holo={holo}
+                            tiltMax={8}
+                            className="w-full aspect-[245/342] rounded-b-md"
+                          >
+                            <span
+                              className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] sm:text-xs font-extrabold shadow-md ring-1 ring-white/40"
+                              style={{
+                                backgroundColor: "rgba(15, 23, 42, 0.86)",
+                                color: "#ffffff",
+                              }}
+                            >
+                              ×{item.quantity}
+                            </span>
+                          </HoloCard>
+                        </SlabFrame>
+                      ) : (
+                        <HoloCard
+                          src={item.thumbUrl}
+                          alt={item.cardName}
+                          holo={holo}
+                          tiltMax={8}
+                          className="w-full aspect-[245/342] rounded-lg"
+                        >
+                          <span
+                            className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] sm:text-xs font-extrabold shadow-md ring-1 ring-white/40"
+                            style={{
+                              backgroundColor: "rgba(15, 23, 42, 0.86)",
+                              color: "#ffffff",
+                            }}
+                          >
+                            ×{item.quantity}
+                          </span>
 
-                        {item.isGraded ? (
-                          <span
-                            className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold inline-flex items-center gap-0.5 shadow-md"
-                            style={{
-                              backgroundColor: "#f59e0b",
-                              color: "#1c1917",
-                            }}
-                          >
-                            <Award className="w-2.5 h-2.5" />
-                            {item.gradingCompany} {item.gradeValue}
-                          </span>
-                        ) : item.isDeckExcluded ? (
-                          <span
-                            className="absolute bottom-1.5 left-1.5 p-1 rounded-full shadow-md"
-                            style={{
-                              backgroundColor: "rgba(15, 23, 42, 0.85)",
-                              color: "#fbbf24",
-                            }}
-                            title="Collector Only (not used in decks)"
-                          >
-                            <Lock className="w-3 h-3" />
-                          </span>
-                        ) : null}
-                      </HoloCard>
+                          {item.isDeckExcluded ? (
+                            <span
+                              className="absolute bottom-1.5 left-1.5 p-1 rounded-full shadow-md"
+                              style={{
+                                backgroundColor: "rgba(15, 23, 42, 0.85)",
+                                color: "#fbbf24",
+                              }}
+                              title="Collector Only (not used in decks)"
+                            >
+                              <Lock className="w-3 h-3" />
+                            </span>
+                          ) : null}
+                        </HoloCard>
+                      )}
                     </div>
 
                     <button
@@ -914,184 +956,215 @@ export default function CollectionPage() {
         </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="card-surface p-3.5">
-          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Total Cards
-          </div>
-          <div className="text-xl font-bold mt-0.5">
-            {summary.totalCards.toLocaleString()}
-          </div>
-        </div>
-        <div className="card-surface p-3.5">
-          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Playable in Decks
-          </div>
-          <div
-            className="text-xl font-bold mt-0.5"
-            style={{ color: "var(--success)" }}
-          >
-            {summary.playableCards.toLocaleString()}
-          </div>
-        </div>
-        <div className="card-surface p-3.5">
-          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Collector Only / Graded
-          </div>
-          <div
-            className="text-xl font-bold mt-0.5"
-            style={{ color: "var(--warning)" }}
-          >
-            {summary.collectorOnlyCards.toLocaleString()}
-          </div>
-        </div>
-        <div className="card-surface p-3.5">
-          <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Favourites
-          </div>
-          <div className="text-xl font-bold mt-0.5" style={{ color: "#eab308" }}>
-            {summary.favoritesCount.toLocaleString()}
-          </div>
-        </div>
-      </div>
+      {/* Collectr-Style Portfolio Hero Card (Combined UK Singles + Sealed Value, Trend Chart & Top Cards) */}
+      {(() => {
+        const singlesAvg = summary.valuation?.avgGbp ?? 0;
+        const sealedEst = sealedSummary.totalEstGbp ?? 0;
+        const combinedPortfolioGbp = Math.round((singlesAvg + sealedEst) * 100) / 100;
 
-      {/* Collection Market Valuation Banner */}
-      <ValuationCard
-        title="Estimated Collection Value (UK GBP)"
-        valuation={summary.valuation}
-        subtitle={
-          summary.gradedSlabs > 0
-            ? "graded slabs valued at raw base est."
-            : undefined
-        }
-      />
+        const totalPaidCombined =
+          (summary.paidSummary?.totalPaidGbp ?? 0) +
+          (sealedSummary.totalPaidGbp ?? 0);
+        const combinedGainLoss =
+          totalPaidCombined > 0
+            ? Math.round(
+                ((summary.paidSummary?.gainLossGbp ?? 0) +
+                  (sealedSummary.gainLossGbp ?? 0)) *
+                  100
+              ) / 100
+            : null;
+        const combinedGainPct =
+          totalPaidCombined > 0 && combinedGainLoss !== null
+            ? Math.round((combinedGainLoss / totalPaidCombined) * 1000) / 10
+            : null;
 
-      {/* Portfolio Insights: Paid vs Market P/L, Value Over Time Sparkline & Top Valuable Cards */}
-      {(summary.paidSummary?.paidTrackedItems ||
-        (summary.valueHistory && summary.valueHistory.length > 0) ||
-        (summary.topValuableCards && summary.topValuableCards.length > 0)) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Paid vs Current UK Market Gain/Loss + Value History Sparkline */}
-          <div className="card-surface p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold flex items-center gap-1.5">
-                <TrendingUp
-                  className="w-4 h-4"
-                  style={{ color: "var(--accent)" }}
-                />
-                <span>Collection Value Trend &amp; Gain/Loss</span>
-              </div>
-              <div className="flex items-center gap-2 text-[10px] opacity-75">
-                {(summary.paidSummary?.packPullCount ?? 0) > 0 && (
-                  <span style={{ color: "var(--success)" }}>
-                    {summary.paidSummary?.packPullCount} Pack Pulls
-                  </span>
-                )}
-                {summary.valueHistory && summary.valueHistory.length > 0 && (
+        const rawHistory = summary.valueHistory ?? [];
+        const cutoffDays =
+          chartRange === "1W"
+            ? 7
+            : chartRange === "1M"
+              ? 30
+              : chartRange === "3M"
+                ? 90
+                : 9999;
+        const cutoffTime = Date.now() - cutoffDays * 86400_000;
+        const filteredHistory =
+          chartRange === "ALL"
+            ? rawHistory
+            : rawHistory.filter(
+                (p) => new Date(p.date).getTime() >= cutoffTime
+              );
+        const chartPts =
+          filteredHistory.length >= 2 ? filteredHistory : rawHistory;
+
+        return (
+          <div className="card-surface p-4 sm:p-5 space-y-4 overflow-hidden">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider opacity-70 flex items-center gap-1.5">
+                  <TrendingUp
+                    className="w-3.5 h-3.5"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span>UK Portfolio Value</span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <div className="text-3xl sm:text-4xl font-black tracking-tight">
+                    {formatGbp(combinedPortfolioGbp)}
+                  </div>
+                  {combinedGainLoss !== null && (
+                    <span
+                      className="text-xs font-extrabold px-2.5 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor:
+                          combinedGainLoss >= 0
+                            ? "rgba(16,185,129,0.16)"
+                            : "rgba(239,68,68,0.16)",
+                        color:
+                          combinedGainLoss >= 0
+                            ? "var(--success)"
+                            : "var(--danger)",
+                      }}
+                    >
+                      {combinedGainLoss >= 0 ? "+" : ""}
+                      {formatGbp(combinedGainLoss)}
+                      {combinedGainPct !== null
+                        ? ` (${combinedGainPct >= 0 ? "+" : ""}${combinedGainPct}%)`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] opacity-80">
                   <span>
-                    {summary.valueHistory.length} snapshot
-                    {summary.valueHistory.length === 1 ? "" : "s"}
+                    Singles: <strong>{formatGbp(singlesAvg)}</strong>
+                    {summary.valuation?.lowGbp !== null &&
+                    summary.valuation?.highGbp !== null &&
+                    summary.valuation
+                      ? ` (${formatGbp(summary.valuation.lowGbp)}–${formatGbp(summary.valuation.highGbp)})`
+                      : ""}
                   </span>
-                )}
+                  {sealedSummary.totalQty > 0 && (
+                    <span>
+                      · Sealed ({sealedSummary.totalQty}):{" "}
+                      <strong>{formatGbp(sealedEst)}</strong>
+                    </span>
+                  )}
+                  {(summary.paidSummary?.packPullCount ?? 0) > 0 && (
+                    <span
+                      className="font-semibold"
+                      style={{ color: "var(--success)" }}
+                    >
+                      · {summary.paidSummary?.packPullCount} Pack Pulls
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {/* Chart Timeframe Selector */}
+              {rawHistory.length >= 2 && (
+                <div
+                  className="inline-flex rounded-xl p-0.5 border text-[11px] font-bold"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  {(["1W", "1M", "3M", "ALL"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setChartRange(r)}
+                      className="px-2.5 py-1 rounded-lg transition-colors"
+                      style={
+                        chartRange === r
+                          ? {
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }
+                          : { color: "var(--text-muted)" }
+                      }
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {summary.paidSummary && summary.paidSummary.paidTrackedItems > 0 ? (
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div
-                  className="p-2.5 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="text-[10px] opacity-70">Total Paid</div>
-                  <div className="font-bold mt-0.5">
-                    {formatGbp(summary.paidSummary.totalPaidGbp)}
-                  </div>
-                </div>
-                <div
-                  className="p-2.5 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="text-[10px] opacity-70">Market (Tracked)</div>
-                  <div className="font-bold mt-0.5">
-                    {formatGbp(summary.paidSummary.trackedMarketGbp)}
-                  </div>
-                </div>
-                <div
-                  className="p-2.5 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="text-[10px] opacity-70">Gain / Loss</div>
-                  <div
-                    className="font-bold mt-0.5"
-                    style={{
-                      color:
-                        summary.paidSummary.gainLossGbp !== null
-                          ? summary.paidSummary.gainLossGbp >= 0
-                            ? "var(--success)"
-                            : "var(--danger)"
-                          : "var(--text)",
-                    }}
-                  >
-                    {summary.paidSummary.gainLossGbp !== null
-                      ? `${summary.paidSummary.gainLossGbp >= 0 ? "+" : ""}${formatGbp(summary.paidSummary.gainLossGbp)}${summary.paidSummary.gainLossPct !== null ? ` (${summary.paidSummary.gainLossPct >= 0 ? "+" : ""}${summary.paidSummary.gainLossPct}%)` : ""}`
-                      : "—"}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Tip: Log optional <strong>Paid £</strong> prices when adding cards/slabs (or tap <code>+ Paid £</code> in List View) to track Gain/Loss vs. UK market value.
-              </p>
-            )}
-
-            {summary.valueHistory && summary.valueHistory.length >= 2 && (() => {
-              const pts = summary.valueHistory!;
-              const vals = pts.map((p) => p.avgGbp);
+            {/* Smooth Gradient Portfolio Area Chart */}
+            {chartPts.length >= 2 && (() => {
+              const vals = chartPts.map((p) => p.avgGbp);
               const minV = Math.min(...vals);
               const maxV = Math.max(...vals);
               const span = Math.max(0.01, maxV - minV);
-              const W = 280;
-              const H = 56;
-              const coords = pts.map((p, i) => {
-                const x = (i / (pts.length - 1)) * (W - 12) + 6;
-                const y = H - 8 - ((p.avgGbp - minV) / span) * (H - 16);
-                return `${x.toFixed(1)},${y.toFixed(1)}`;
+              const W = 420;
+              const H = 82;
+              const coords = chartPts.map((p, i) => {
+                const x = (i / (chartPts.length - 1)) * (W - 12) + 6;
+                const y = H - 10 - ((p.avgGbp - minV) / span) * (H - 22);
+                return { x, y };
               });
-              const first = pts[0];
-              const last = pts[pts.length - 1];
-              const delta = Math.round((last.avgGbp - first.avgGbp) * 100) / 100;
+              const linePts = coords
+                .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+                .join(" ");
+              const areaPts = `${coords[0].x.toFixed(1)},${H} ${linePts} ${coords[coords.length - 1].x.toFixed(1)},${H}`;
+              const first = chartPts[0];
+              const last = chartPts[chartPts.length - 1];
+              const delta =
+                Math.round((last.avgGbp - first.avgGbp) * 100) / 100;
+              const lineColor =
+                delta >= 0 ? "var(--success)" : "var(--danger)";
+
               return (
                 <div
-                  className="p-2.5 rounded-xl space-y-1"
+                  className="p-3 rounded-xl space-y-1.5"
                   style={{ backgroundColor: "var(--surface-2)" }}
                 >
                   <svg
                     viewBox={`0 0 ${W} ${H}`}
-                    className="w-full h-14 overflow-visible"
+                    className="w-full h-20 overflow-visible"
                     aria-label="Collection value over time"
                   >
+                    <defs>
+                      <linearGradient
+                        id="portfolioAreaGrad"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor={lineColor}
+                          stopOpacity="0.28"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor={lineColor}
+                          stopOpacity="0.02"
+                        />
+                      </linearGradient>
+                    </defs>
+                    <polygon points={areaPts} fill="url(#portfolioAreaGrad)" />
                     <polyline
                       fill="none"
-                      stroke="var(--accent)"
-                      strokeWidth="2.4"
+                      stroke={lineColor}
+                      strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      points={coords.join(" ")}
+                      points={linePts}
+                    />
+                    <circle
+                      cx={coords[coords.length - 1].x}
+                      cy={coords[coords.length - 1].y}
+                      r="3.5"
+                      fill={lineColor}
                     />
                   </svg>
                   <div className="flex items-center justify-between text-[10px] opacity-75">
                     <span>
                       {first.date}: {formatGbp(first.avgGbp)}
                     </span>
-                    <span
-                      className="font-bold"
-                      style={{
-                        color: delta >= 0 ? "var(--success)" : "var(--danger)",
-                      }}
-                    >
+                    <span className="font-bold" style={{ color: lineColor }}>
                       {delta >= 0 ? "+" : ""}
-                      {formatGbp(delta)}
+                      {formatGbp(delta)} ({chartRange})
                     </span>
                     <span>
                       {last.date}: {formatGbp(last.avgGbp)}
@@ -1100,84 +1173,179 @@ export default function CollectionPage() {
                 </div>
               );
             })()}
-          </div>
 
-          {/* Top Valuable Cards & Slabs Spotlight */}
-          {summary.topValuableCards && summary.topValuableCards.length > 0 && (
-            <div className="card-surface p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold flex items-center gap-1.5">
-                  <Award className="w-4 h-4" style={{ color: "#eab308" }} />
-                  <span>Top Valuable Cards &amp; Slabs</span>
+            {/* Compact Portfolio Sub-Stats Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div
+                className="p-2.5 rounded-xl"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
+                <div className="text-[10px] opacity-70">Total Cards</div>
+                <div className="text-base font-extrabold mt-0.5">
+                  {summary.totalCards.toLocaleString()}
                 </div>
-                {summary.topValuableCards.length > 4 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowTopValuable((v) => !v)}
-                    className="text-[11px] font-semibold underline"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    {showTopValuable
-                      ? "Show Top 4"
-                      : `Show All Top ${summary.topValuableCards.length}`}
-                  </button>
-                )}
               </div>
-
-              <div className="space-y-1.5">
-                {(showTopValuable
-                  ? summary.topValuableCards
-                  : summary.topValuableCards.slice(0, 4)
-                ).map((tc, idx) => {
-                  const fullItem = items.find((i) => i.id === tc.id);
-                  return (
-                    <button
-                      key={tc.id}
-                      type="button"
-                      onClick={() => fullItem && openInspectModal(fullItem)}
-                      className="w-full p-2 rounded-xl flex items-center gap-2.5 text-left hover:opacity-85 transition-opacity"
-                      style={{ backgroundColor: "var(--surface-2)" }}
-                    >
-                      <span className="text-[11px] font-extrabold opacity-60 w-4 text-center">
-                        {idx + 1}
-                      </span>
-                      <img
-                        src={tc.thumbUrl}
-                        alt={tc.cardName}
-                        className="w-7 aspect-[245/342] rounded object-cover shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold truncate">
-                          {tc.cardName}
-                          {tc.isGraded
-                            ? ` (${tc.gradingCompany} ${tc.gradeValue})`
-                            : ""}
-                        </div>
-                        <div className="text-[10px] opacity-70 truncate">
-                          {tc.setName} · #{tc.localId} · ×{tc.quantity}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div
-                          className="text-xs font-extrabold"
-                          style={{ color: "var(--success)" }}
-                        >
-                          {formatGbp(tc.unitAvgGbp)}
-                        </div>
-                        {tc.paidUnitGbp !== null && (
-                          <div className="text-[10px] opacity-70">
-                            Paid {formatGbp(tc.paidUnitGbp)}
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+              <div
+                className="p-2.5 rounded-xl"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
+                <div className="text-[10px] opacity-70">Playable in Decks</div>
+                <div
+                  className="text-base font-extrabold mt-0.5"
+                  style={{ color: "var(--success)" }}
+                >
+                  {summary.playableCards.toLocaleString()}
+                </div>
+              </div>
+              <div
+                className="p-2.5 rounded-xl"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
+                <div className="text-[10px] opacity-70">
+                  Collector / Graded
+                </div>
+                <div
+                  className="text-base font-extrabold mt-0.5"
+                  style={{ color: "var(--warning)" }}
+                >
+                  {summary.collectorOnlyCards.toLocaleString()}
+                </div>
+              </div>
+              <div
+                className="p-2.5 rounded-xl"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
+                <div className="text-[10px] opacity-70">Favourites</div>
+                <div
+                  className="text-base font-extrabold mt-0.5"
+                  style={{ color: "#eab308" }}
+                >
+                  {summary.favoritesCount.toLocaleString()}
+                </div>
               </div>
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Swipeable Top Valuable Cards Carousel (Collectr Style) */}
+            {summary.topValuableCards && summary.topValuableCards.length > 0 && (
+              <div className="space-y-2 pt-1 border-t">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold flex items-center gap-1.5">
+                    <Award className="w-4 h-4" style={{ color: "#eab308" }} />
+                    <span>Top Valuable Cards &amp; Slabs</span>
+                  </div>
+                  {summary.topValuableCards.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTopValuable((v) => !v)}
+                      className="text-[11px] font-semibold underline"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {showTopValuable
+                        ? "Compact Carousel"
+                        : `Expand Top ${summary.topValuableCards.length}`}
+                    </button>
+                  )}
+                </div>
+
+                {showTopValuable ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {summary.topValuableCards.map((tc, idx) => {
+                      const fullItem = items.find((i) => i.id === tc.id);
+                      return (
+                        <button
+                          key={tc.id}
+                          type="button"
+                          onClick={() => fullItem && openInspectModal(fullItem)}
+                          className="w-full p-2 rounded-xl flex items-center gap-2.5 text-left hover:opacity-85 transition-opacity"
+                          style={{ backgroundColor: "var(--surface-2)" }}
+                        >
+                          <span className="text-[11px] font-extrabold opacity-60 w-4 text-center">
+                            {idx + 1}
+                          </span>
+                          <img
+                            src={tc.thumbUrl}
+                            alt={tc.cardName}
+                            className="w-8 aspect-[245/342] rounded object-cover shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold truncate">
+                              {tc.cardName}
+                              {tc.isGraded
+                                ? ` (${tc.gradingCompany} ${tc.gradeValue})`
+                                : ""}
+                            </div>
+                            <div className="text-[10px] opacity-70 truncate">
+                              {tc.setName} · #{tc.localId} · ×{tc.quantity}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div
+                              className="text-xs font-extrabold"
+                              style={{ color: "var(--success)" }}
+                            >
+                              {formatGbp(tc.unitAvgGbp)}
+                            </div>
+                            {tc.paidUnitGbp !== null && (
+                              <div className="text-[10px] opacity-70">
+                                Paid {formatGbp(tc.paidUnitGbp)}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x">
+                    {summary.topValuableCards.slice(0, 8).map((tc, idx) => {
+                      const fullItem = items.find((i) => i.id === tc.id);
+                      return (
+                        <button
+                          key={tc.id}
+                          type="button"
+                          onClick={() => fullItem && openInspectModal(fullItem)}
+                          className="snap-start shrink-0 w-36 p-2 rounded-xl border text-left hover:opacity-90 transition-opacity space-y-1.5"
+                          style={{ backgroundColor: "var(--surface-2)" }}
+                        >
+                          <div className="flex items-center gap-2">
+                            <img
+                              src={tc.thumbUrl}
+                              alt={tc.cardName}
+                              className="w-9 aspect-[245/342] rounded object-cover shrink-0 shadow"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-bold opacity-60">
+                                #{idx + 1}
+                              </div>
+                              <div
+                                className="text-xs font-extrabold"
+                                style={{ color: "var(--success)" }}
+                              >
+                                {formatGbp(tc.unitAvgGbp)}
+                              </div>
+                              {tc.isGraded && (
+                                <div className="text-[9px] font-bold text-amber-400">
+                                  {tc.gradingCompany} {tc.gradeValue}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-[11px] font-bold truncate">
+                            {tc.cardName}
+                          </div>
+                          <div className="text-[10px] opacity-70 truncate">
+                            {tc.setName}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Mode Switcher + Backup Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1227,6 +1395,18 @@ export default function CollectionPage() {
             <span>Custom ({customCols.length})</span>
           </button>
           <button
+            onClick={() => setTab("sealed")}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+            style={{
+              backgroundColor:
+                tab === "sealed" ? "var(--accent)" : "transparent",
+              color: tab === "sealed" ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Sealed ({sealedSummary.totalQty})</span>
+          </button>
+          <button
             onClick={() => setTab("sets")}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold"
             style={{
@@ -1238,6 +1418,16 @@ export default function CollectionPage() {
           </button>
         </div>
       </div>
+
+      {/* TAB: SEALED PRODUCTS */}
+      {tab === "sealed" && (
+        <SealedPortfolioTab
+          items={sealedItems}
+          summary={sealedSummary}
+          sets={sets.map((s) => ({ id: s.id, name: s.name }))}
+          onRefresh={loadSealed}
+        />
+      )}
 
       {/* TAB: CUSTOM COLLECTIONS */}
       {tab === "custom" && (

@@ -77,6 +77,11 @@ export default function CardsExplorerPage() {
   >([]);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [quickUndo, setQuickUndo] = useState<{
+    itemId: string;
+    cardName: string;
+  } | null>(null);
+  const [quickAddingId, setQuickAddingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [showAddPromoModal, setShowAddPromoModal] = useState(false);
 
@@ -148,6 +153,54 @@ export default function CardsExplorerPage() {
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
+  };
+
+  // Collectr-style 1-Tap Quick Add (+1 Normal NM directly from grid tile)
+  const quickAddOne = async (card: ExplorerCard) => {
+    if (quickAddingId) return;
+    setQuickAddingId(card.id);
+    try {
+      const res = await fetch("/api/collection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cardId: card.id,
+          variant: "normal",
+          condition: "NM",
+          quantity: 1,
+        }),
+      });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setCards((prev) =>
+          prev.map((c) =>
+            c.id === card.id
+              ? { ...c, ownedUngraded: (c.ownedUngraded ?? 0) + 1 }
+              : c
+          )
+        );
+        if (data.item?.id) {
+          setQuickUndo({ itemId: data.item.id, cardName: card.name });
+        }
+        showToast(`Added +1 ${card.name} (#${card.localId}) to your binder!`);
+      }
+    } finally {
+      setQuickAddingId(null);
+    }
+  };
+
+  const undoQuickAdd = async () => {
+    if (!quickUndo) return;
+    await fetch(`/api/collection?id=${encodeURIComponent(quickUndo.itemId)}`, {
+      method: "DELETE",
+    }).catch(() => {});
+    setQuickUndo(null);
+    setToast(null);
+    await loadCards();
   };
 
   const selectedEntries = Object.entries(selectedQty);
@@ -324,10 +377,19 @@ export default function CardsExplorerPage() {
 
       {toast && (
         <div
-          className="card-surface p-3 text-xs font-semibold"
+          className="card-surface p-3 text-xs font-semibold flex items-center justify-between gap-2"
           style={{ color: "var(--success)" }}
         >
-          {toast}
+          <span>{toast}</span>
+          {quickUndo && (
+            <button
+              type="button"
+              onClick={undoQuickAdd}
+              className="btn-secondary text-[11px] px-2.5 py-1 shrink-0"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
 
@@ -607,11 +669,32 @@ export default function CardsExplorerPage() {
                   )}
                   {!massMode && card.inWishlist && (
                     <span
-                      className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60"
+                      className="absolute top-1.5 left-1.5 p-1 rounded-full bg-black/65"
                       style={{ color: "var(--danger)" }}
                     >
                       <Heart className="w-3.5 h-3.5" fill="currentColor" />
                     </span>
+                  )}
+
+                  {!massMode && (
+                    <button
+                      type="button"
+                      disabled={quickAddingId === card.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        quickAddOne(card);
+                      }}
+                      title={`Quick-add +1 ${card.name} to My Collection`}
+                      aria-label={`Quick-add 1 ${card.name}`}
+                      className="absolute top-1.5 right-1.5 px-2 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-0.5 shadow-lg ring-1 ring-white/50 active:scale-95 transition-transform"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <Plus className="w-3 h-3 stroke-[3]" />
+                      <span>1</span>
+                    </button>
                   )}
                 </div>
 

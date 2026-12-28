@@ -151,9 +151,11 @@ CREATE TABLE IF NOT EXISTS wishlist_items (
   desired_variant TEXT NOT NULL DEFAULT 'any',
   desired_quantity INTEGER NOT NULL DEFAULT 1,
   priority TEXT NOT NULL DEFAULT 'normal',
+  target_price_pence INTEGER,
   notes TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE wishlist_items ADD COLUMN IF NOT EXISTS target_price_pence INTEGER;
 CREATE UNIQUE INDEX IF NOT EXISTS wishlist_user_card_variant_uidx ON wishlist_items(user_id, card_id, desired_variant);
 CREATE INDEX IF NOT EXISTS wishlist_user_id_idx ON wishlist_items(user_id);
 
@@ -271,6 +273,32 @@ CREATE TABLE IF NOT EXISTS collection_value_snapshots (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS col_val_snap_user_date_uidx ON collection_value_snapshots(user_id, snapshot_date);
 CREATE INDEX IF NOT EXISTS col_val_snap_user_idx ON collection_value_snapshots(user_id);
+
+CREATE TABLE IF NOT EXISTS sealed_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  product_type TEXT NOT NULL DEFAULT 'etb',
+  set_id TEXT REFERENCES card_sets(id) ON DELETE SET NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  paid_pence INTEGER,
+  est_value_pence INTEGER,
+  notes TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS sealed_items_user_id_idx ON sealed_items(user_id);
+
+CREATE TABLE IF NOT EXISTS card_price_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  snapshot_date TEXT NOT NULL,
+  avg_pence INTEGER NOT NULL,
+  low_pence INTEGER,
+  high_pence INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS card_price_hist_card_date_uidx ON card_price_history(card_id, snapshot_date);
+CREATE INDEX IF NOT EXISTS card_price_hist_card_idx ON card_price_history(card_id);
 `;
 
 export async function runMigrations(): Promise<void> {

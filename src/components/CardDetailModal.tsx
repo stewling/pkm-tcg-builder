@@ -12,12 +12,14 @@ import {
   Save,
   ShieldAlert,
   Star,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { UkSinglesLinks } from "./UkSinglesLinks";
 import { EnergyBadge, EnergyCost } from "./EnergyBadge";
 import { HoloCard, isCardHolographic } from "./HoloCard";
 import { PriceRangeBox } from "./PriceTag";
+import { formatGbp } from "@/lib/pricing";
 import type { CardAbility, CardAttack, CardPricing } from "@/db/schema";
 
 export interface ExplorerCard {
@@ -78,6 +80,12 @@ export function CardDetailModal({
 }) {
   const [existingEntries, setExistingEntries] = useState<ExistingOwnedEntry[]>([]);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [modalTab, setModalTab] = useState<"collection" | "info" | "prices">(
+    "collection"
+  );
+  const [priceHistory, setPriceHistory] = useState<
+    Array<{ date: string; avgGbp: number }>
+  >([]);
   const [variant, setVariant] = useState("normal");
   const [condition, setCondition] = useState("NM");
   const [quantityInput, setQuantityInput] = useState("1");
@@ -193,6 +201,15 @@ export function CardDetailModal({
         setExistingEntries(list);
         if (list.length > 0) {
           hydrateFromEntry(list[0]);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`/api/cards/${encodeURIComponent(card.id)}/price-history`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.points)) {
+          setPriceHistory(d.points);
         }
       })
       .catch(() => {});
@@ -455,65 +472,114 @@ export function CardDetailModal({
           </div>
 
           <div className="space-y-4">
-            {/* Abilities & Attacks */}
-            {card.abilities.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                  Abilities
-                </div>
-                {card.abilities.map((ab, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl text-xs"
-                    style={{ backgroundColor: "var(--surface-2)" }}
-                  >
-                    <div className="font-bold">{ab.name}</div>
-                    <p className="mt-0.5 opacity-85">{ab.effect}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {card.attacks.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                  Attacks
-                </div>
-                {card.attacks.map((atk, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl text-xs"
-                    style={{ backgroundColor: "var(--surface-2)" }}
-                  >
-                    <div className="flex items-center justify-between gap-2 font-bold">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <EnergyCost cost={atk.cost} size="xs" />
-                        <span>{atk.name}</span>
-                      </div>
-                      <span className="shrink-0 font-extrabold">{atk.damage}</span>
-                    </div>
-                    {atk.effect && (
-                      <p className="mt-0.5 opacity-85">{atk.effect}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {card.rulesText && (
-              <p
-                className="text-xs p-2.5 rounded-xl"
-                style={{ backgroundColor: "var(--surface-2)" }}
-              >
-                {card.rulesText}
-              </p>
-            )}
-
-            {/* Add to Collection Controls */}
+            {/* Clean Collectr-Style Section Tabs (keeps mobile modal compact & scannable) */}
             <div
-              className="p-3.5 rounded-2xl border space-y-3"
+              className="grid grid-cols-3 rounded-xl p-1 border text-xs font-bold"
               style={{ backgroundColor: "var(--surface-2)" }}
             >
+              {(
+                [
+                  { id: "collection", label: editingEntryId ? "My Copy" : "Add Copy" },
+                  { id: "prices", label: "Prices & Buy" },
+                  { id: "info", label: "Card Info" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setModalTab(t.id)}
+                  className="py-1.5 rounded-lg transition-colors"
+                  style={
+                    modalTab === t.id
+                      ? {
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }
+                      : { color: "var(--text-muted)" }
+                  }
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* TAB: CARD INFO (Abilities, Attacks, Rules) */}
+            {modalTab === "info" && (
+              <div className="space-y-3">
+                {card.abilities.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                      Abilities
+                    </div>
+                    {card.abilities.map((ab, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl text-xs"
+                        style={{ backgroundColor: "var(--surface-2)" }}
+                      >
+                        <div className="font-bold">{ab.name}</div>
+                        <p className="mt-0.5 opacity-85">{ab.effect}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {card.attacks.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                      Attacks
+                    </div>
+                    {card.attacks.map((atk, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl text-xs"
+                        style={{ backgroundColor: "var(--surface-2)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-bold">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <EnergyCost cost={atk.cost} size="xs" />
+                            <span>{atk.name}</span>
+                          </div>
+                          <span className="shrink-0 font-extrabold">
+                            {atk.damage}
+                          </span>
+                        </div>
+                        {atk.effect && (
+                          <p className="mt-0.5 opacity-85">{atk.effect}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {card.rulesText && (
+                  <p
+                    className="text-xs p-2.5 rounded-xl"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                  >
+                    {card.rulesText}
+                  </p>
+                )}
+
+                {card.abilities.length === 0 &&
+                  card.attacks.length === 0 &&
+                  !card.rulesText && (
+                    <p
+                      className="text-xs p-3 rounded-xl opacity-75"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      No additional ability or attack text recorded for this card.
+                    </p>
+                  )}
+              </div>
+            )}
+
+            {/* TAB: MY COPY / ADD TO COLLECTION */}
+            {modalTab === "collection" && (
+              <div
+                className="p-3.5 rounded-2xl border space-y-3"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold uppercase tracking-wide">
                   {editingEntryId ? "In Your Collection (Edit)" : "Add to Collection"}
@@ -833,26 +899,94 @@ export function CardDetailModal({
                   {feedback}
                 </p>
               )}
-            </div>
-
-            {/* UK Market Price (Min / Average / Max in GBP) */}
-            <PriceRangeBox pricing={card.pricing} variant={variant} />
-
-            {/* Buy UK Singles Links */}
-            <div className="space-y-1.5">
-              <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                Buy UK Singles
               </div>
-              <UkSinglesLinks
-                card={{
-                  name: card.name,
-                  localId: card.localId,
-                  setName: card.setName,
-                  ptcgoCode: card.ptcgoCode,
-                }}
-                compact
-              />
-            </div>
+            )}
+
+            {/* TAB: UK PRICES, SPARKLINE & BUY SINGLES */}
+            {modalTab === "prices" && (
+              <div className="space-y-3">
+                <PriceRangeBox pricing={card.pricing} variant={variant} />
+
+                {/* Per-Card UK £ Price Trend Sparkline */}
+                {priceHistory.length >= 2 && (() => {
+                  const vals = priceHistory.map((p) => p.avgGbp);
+                  const minV = Math.min(...vals);
+                  const maxV = Math.max(...vals);
+                  const span = Math.max(0.01, maxV - minV);
+                  const W = 260;
+                  const H = 58;
+                  const coords = priceHistory.map((p, i) => {
+                    const x =
+                      (i / (priceHistory.length - 1)) * (W - 12) + 6;
+                    const y = H - 8 - ((p.avgGbp - minV) / span) * (H - 18);
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  });
+                  const first = priceHistory[0];
+                  const last = priceHistory[priceHistory.length - 1];
+                  const diff =
+                    Math.round((last.avgGbp - first.avgGbp) * 100) / 100;
+                  const strokeCol =
+                    diff >= 0 ? "var(--success)" : "var(--danger)";
+
+                  return (
+                    <div
+                      className="p-3 rounded-xl border space-y-1.5"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="inline-flex items-center gap-1">
+                          <TrendingUp
+                            className="w-3.5 h-3.5"
+                            style={{ color: strokeCol }}
+                          />
+                          UK Market Trend ({priceHistory.length} pts)
+                        </span>
+                        <span style={{ color: strokeCol }}>
+                          {diff >= 0 ? "+" : ""}
+                          {formatGbp(diff)}
+                        </span>
+                      </div>
+                      <svg
+                        viewBox={`0 0 ${W} ${H}`}
+                        className="w-full h-14 overflow-visible"
+                      >
+                        <polyline
+                          fill="none"
+                          stroke={strokeCol}
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={coords.join(" ")}
+                        />
+                      </svg>
+                      <div className="flex justify-between text-[10px] opacity-70">
+                        <span>
+                          {first.date}: {formatGbp(first.avgGbp)}
+                        </span>
+                        <span>
+                          {last.date}: {formatGbp(last.avgGbp)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                    Buy UK Singles
+                  </div>
+                  <UkSinglesLinks
+                    card={{
+                      name: card.name,
+                      localId: card.localId,
+                      setName: card.setName,
+                      ptcgoCode: card.ptcgoCode,
+                    }}
+                    compact
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

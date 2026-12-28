@@ -42,6 +42,8 @@ interface WishlistRow {
   desiredVariant: string;
   desiredQuantity: number;
   priority: "high" | "normal" | "low";
+  targetPriceGbp?: number | null;
+  isUnderTarget?: boolean;
   notes: string;
   thumbUrl: string;
   highResUrl?: string;
@@ -53,6 +55,7 @@ interface WishlistRow {
 export default function WishlistPage() {
   const [items, setItems] = useState<WishlistRow[]>([]);
   const [valuation, setValuation] = useState<ValuationSummary | null>(null);
+  const [underTargetCount, setUnderTargetCount] = useState(0);
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -98,6 +101,7 @@ export default function WishlistPage() {
       const data = await res.json();
       setItems(data.items ?? []);
       setValuation(data.valuation ?? null);
+      setUnderTargetCount(data.underTargetCount ?? 0);
     } finally {
       setLoading(false);
     }
@@ -123,6 +127,36 @@ export default function WishlistPage() {
     loadWishlist();
   };
 
+  const editTargetPrice = async (item: WishlistRow) => {
+    const raw = window.prompt(
+      `Set target UK buy price alert (£ GBP) for ${item.cardName} (leave blank to clear):`,
+      item.targetPriceGbp !== null && item.targetPriceGbp !== undefined
+        ? String(item.targetPriceGbp)
+        : ""
+    );
+    if (raw === null) return;
+    const trimmed = raw.trim();
+    const targetPriceGbp = trimmed ? Number.parseFloat(trimmed) : null;
+    if (
+      targetPriceGbp !== null &&
+      (!Number.isFinite(targetPriceGbp) || targetPriceGbp < 0)
+    ) {
+      return;
+    }
+    await fetch("/api/wishlist", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: item.id,
+        targetPriceGbp:
+          targetPriceGbp !== null
+            ? Math.round(targetPriceGbp * 100) / 100
+            : null,
+      }),
+    });
+    loadWishlist();
+  };
+
   const markAcquired = async (item: WishlistRow) => {
     const res = await fetch("/api/wishlist/acquire", {
       method: "POST",
@@ -139,7 +173,9 @@ export default function WishlistPage() {
   const visible =
     priorityFilter === "all"
       ? items
-      : items.filter((i) => i.priority === priorityFilter);
+      : priorityFilter === "under_target"
+        ? items.filter((i) => i.isUnderTarget)
+        : items.filter((i) => i.priority === priorityFilter);
 
   return (
     <div className="space-y-5">
@@ -188,19 +224,31 @@ export default function WishlistPage() {
       />
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {(["all", "high", "normal", "low"] as const).map((p) => (
+        {(["all", "under_target", "high", "normal", "low"] as const).map((p) => (
           <button
             key={p}
             onClick={() => setPriorityFilter(p)}
             className="px-3.5 py-2 rounded-xl text-xs font-semibold capitalize border shrink-0"
             style={{
               backgroundColor:
-                priorityFilter === p ? "var(--accent)" : "var(--surface)",
+                priorityFilter === p
+                  ? p === "under_target"
+                    ? "var(--success)"
+                    : "var(--accent)"
+                  : "var(--surface)",
               color:
-                priorityFilter === p ? "var(--accent-fg)" : "var(--text)",
+                priorityFilter === p
+                  ? p === "under_target"
+                    ? "#052e16"
+                    : "var(--accent-fg)"
+                  : "var(--text)",
             }}
           >
-            {p === "all" ? `All (${items.length})` : `${p} Priority`}
+            {p === "all"
+              ? `All (${items.length})`
+              : p === "under_target"
+                ? `Target Hit (${underTargetCount})`
+                : `${p} Priority`}
           </button>
         ))}
       </div>
@@ -298,6 +346,30 @@ export default function WishlistPage() {
                         </span>
                       </div>
                     )}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {item.isUnderTarget && (
+                      <span
+                        className="px-2 py-0.5 rounded-full font-extrabold"
+                        style={{
+                          backgroundColor: "rgba(16,185,129,0.18)",
+                          color: "var(--success)",
+                        }}
+                      >
+                        Target Hit! (≤ {formatGbp(item.targetPriceGbp)})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => editTargetPrice(item)}
+                      className="px-2 py-0.5 rounded-full border font-semibold opacity-80 hover:opacity-100"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      {item.targetPriceGbp !== null &&
+                      item.targetPriceGbp !== undefined
+                        ? `Target: ${formatGbp(item.targetPriceGbp)} (Edit)`
+                        : "+ Set Target Buy £"}
+                    </button>
+                  </div>
                   {item.notes && (
                     <div className="text-xs italic opacity-80">{item.notes}</div>
                   )}

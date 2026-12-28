@@ -275,6 +275,7 @@ export const wishlistItems = pgTable(
     desiredVariant: text("desired_variant").notNull().default("any"),
     desiredQuantity: integer("desired_quantity").notNull().default(1),
     priority: text("priority").notNull().default("normal"), // high | normal | low
+    targetPricePence: integer("target_price_pence"), // Optional target UK buy price alert (pence)
     notes: text("notes").default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -469,5 +470,49 @@ export const collectionValueSnapshots = pgTable(
   (t) => [
     uniqueIndex("col_val_snap_user_date_uidx").on(t.userId, t.snapshotDate),
     index("col_val_snap_user_idx").on(t.userId),
+  ]
+);
+
+export const sealedItems = pgTable(
+  "sealed_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    productType: text("product_type").notNull().default("etb"), // booster_box | etb | bundle | tin | collection_box | blister | pack | other
+    setId: text("set_id").references(() => cardSets.id, {
+      onDelete: "set null",
+    }),
+    quantity: integer("quantity").notNull().default(1),
+    paidPence: integer("paid_pence"),
+    estValuePence: integer("est_value_pence"),
+    notes: text("notes").default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("sealed_items_user_id_idx").on(t.userId)]
+);
+
+export const cardPriceHistory = pgTable(
+  "card_price_history",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    cardId: text("card_id")
+      .notNull()
+      .references(() => cards.id, { onDelete: "cascade" }),
+    snapshotDate: text("snapshot_date").notNull(), // YYYY-MM-DD
+    avgPence: integer("avg_pence").notNull(),
+    lowPence: integer("low_pence"),
+    highPence: integer("high_pence"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("card_price_hist_card_date_uidx").on(t.cardId, t.snapshotDate),
+    index("card_price_hist_card_idx").on(t.cardId),
   ]
 );
