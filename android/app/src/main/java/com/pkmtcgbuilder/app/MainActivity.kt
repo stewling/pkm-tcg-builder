@@ -1,13 +1,17 @@
 package com.pkmtcgbuilder.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -20,12 +24,14 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.floatingactionbutton.FloatingActionButton
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingNativeScanMode: String? = null
 
     private val prefs by lazy {
         getSharedPreferences("pkm_tcg_prefs", Context.MODE_PRIVATE)
@@ -42,10 +48,41 @@ class MainActivity : AppCompatActivity() {
             callback.onReceiveValue(uris)
         }
 
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val webReq = pendingWebPermissionRequest
+            pendingWebPermissionRequest = null
+            if (webReq != null) {
+                if (granted) {
+                    webReq.grant(webReq.resources)
+                } else {
+                    webReq.deny()
+                    Toast.makeText(
+                        this,
+                        "Camera permission denied — allow Camera to scan cards.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+
+            val scanMode = pendingNativeScanMode
+            pendingNativeScanMode = null
+            if (scanMode != null) {
+                if (granted) {
+                    openNativeScannerInternal(scanMode)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Camera permission is required for the native scanner.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
     private val nativeScannerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
-                // Reload current page if cards were added during the native scan session
                 webView.reload()
             }
         }
@@ -56,7 +93,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
-        val fabScan: FloatingActionButton = findViewById(R.id.btnNativeScanQuick)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -69,7 +105,7 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = "$userAgentString PkmTcgAndroid/1.0"
+            userAgentString = "$userAgentString PkmTcgAndroid/1.1"
         }
 
         webView.addJavascriptInterface(NativeScannerBridge(), "PkmNativeScanner")
@@ -84,7 +120,6 @@ class MainActivity : AppCompatActivity() {
                 if (base.isNotEmpty() && url.startsWith(base)) {
                     return false
                 }
-                // Open external UK retailer links (Cardmarket, Chaos Cards, etc.) in external browser
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     true
@@ -95,6 +130,36 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            // Prevents Android WebView from showing an ugly giant grey Play button over <video> elements!
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
+            // Automatically pops up Android's native Camera permission prompt whenever the web page requests camera access
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val wantsCamera = request.resources.any {
+                    it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                }
+                if (!wantsCamera) {
+                    request.deny()
+                    return
+                }
+                runOnUiThread {
+                    if (ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        request.grant(request.resources)
+                    } else {
+                        pendingWebPermissionRequest?.deny()
+                        pendingWebPermissionRequest = request
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -111,14 +176,6 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
             }
-        }
-
-        fabScan.setOnClickListener {
-            launchNativeScanner("single")
-        }
-        fabScan.setOnLongClickListener {
-            promptForServerUrl(isInitial = false)
-            true
         }
 
         onBackPressedDispatcher.addCallback(
@@ -139,6 +196,12 @@ class MainActivity : AppCompatActivity() {
             promptForServerUrl(isInitial = true)
         } else {
             webView.loadUrl(savedUrl)
+            // Proactively request Camera permission nicely on first launch if not granted yet
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 
@@ -157,7 +220,7 @@ class MainActivity : AppCompatActivity() {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("PKM TCG Builder Server URL")
-            .setMessage("Enter the URL of your self-hosted PKM TCG Builder server (long-press the camera button anytime to change it):")
+            .setMessage("Enter the URL of your self-hosted PKM TCG Builder server:")
             .setView(input)
             .setCancelable(!isInitial)
             .setPositiveButton("Connect") { _, _ ->
@@ -169,6 +232,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 prefs.edit().putString("server_url", normalized).apply()
                 webView.loadUrl(normalized)
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
             }
 
         if (!isInitial) {
@@ -178,6 +246,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchNativeScanner(mode: String) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            openNativeScannerInternal(mode)
+        } else {
+            pendingNativeScanMode = mode
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun openNativeScannerInternal(mode: String) {
         val serverUrl = getSavedServerUrl()
         if (serverUrl.isBlank()) {
             Toast.makeText(this, "Set your server URL first", Toast.LENGTH_SHORT).show()
@@ -202,6 +281,13 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 val safeMode = if (mode == "binder") "binder" else "single"
                 launchNativeScanner(safeMode)
+            }
+        }
+
+        @JavascriptInterface
+        fun openServerSettings() {
+            runOnUiThread {
+                promptForServerUrl(isInitial = false)
             }
         }
     }

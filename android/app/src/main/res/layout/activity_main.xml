@@ -9,17 +9,4 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Subtle floating server switcher button (long-press or tap when needed) -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/btnNativeScanQuick"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="78dp"
-        android:contentDescription="Launch Native CameraX Scanner"
-        android:src="@android:drawable/ic_menu_camera"
-        android:tint="#FFFFFF"
-        android:backgroundTint="@color/accent_red" />
-
 </FrameLayout>

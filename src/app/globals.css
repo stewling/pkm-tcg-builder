@@ -485,6 +485,10 @@ body {
     box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
+  .input-with-icon {
+    padding-left: 2.5rem;
+  }
+
   .progress-glow {
     background: var(--btn-gradient, var(--accent));
     box-shadow: 0 0 12px var(--accent-glow);

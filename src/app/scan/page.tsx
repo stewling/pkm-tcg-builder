@@ -220,6 +220,7 @@ export default function ScannerPage() {
   const [focusPulse, setFocusPulse] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [hasNativeAndroidScanner, setHasNativeAndroidScanner] = useState(false);
+  const [forceWebCameraInApp, setForceWebCameraInApp] = useState(false);
 
   // Single-card manual capture & live overlay state
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
@@ -525,12 +526,22 @@ export default function ScannerPage() {
   );
 
   useEffect(() => {
-    startCamera(undefined, "single");
+    const bridge = (
+      window as unknown as {
+        PkmNativeScanner?: {
+          isAvailable?: () => boolean;
+        };
+      }
+    ).PkmNativeScanner;
+    const isNative = Boolean(bridge?.isAvailable?.());
+    if (!isNative || forceWebCameraInApp || scanMode === "pregrade") {
+      startCamera(undefined, scanMode);
+    }
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
-  }, [startCamera]);
+  }, [startCamera, forceWebCameraInApp, scanMode]);
 
   const cycleRearLens = async () => {
     if (rearDevices.length < 2) return;
@@ -1290,25 +1301,27 @@ export default function ScannerPage() {
         </div>
       </div>
 
-      {/* Native Android CameraX + Google ML Kit Banner (shown inside the Android Companion App) */}
-      {hasNativeAndroidScanner && (
-        <div
-          className="card-surface p-3.5 border flex flex-wrap items-center justify-between gap-2.5 text-xs"
-          style={{
-            backgroundColor: "rgba(16,185,129,0.12)",
-            borderColor: "var(--success)",
-          }}
-        >
-          <div className="space-y-0.5">
-            <div className="font-bold flex items-center gap-1.5" style={{ color: "var(--success)" }}>
-              <Camera className="w-4 h-4" />
-              <span>Native Android CameraX + ML Kit Ready</span>
-            </div>
-            <p className="text-[11px] opacity-85">
-              Use your phone&apos;s native telephoto zoom, tap-to-focus &amp; 30ms on-device ML Kit OCR.
+      {/* Native Android CameraX + Google ML Kit Studio (replaces broken WebView camera box!) */}
+      {hasNativeAndroidScanner && scanMode !== "pregrade" && !forceWebCameraInApp ? (
+        <div className="card-surface p-6 text-center space-y-4">
+          <div
+            className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center shadow-lg"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Camera className="w-8 h-8" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold">
+              Native CameraX + ML Kit Scanner
+            </h2>
+            <p className="text-xs max-w-sm mx-auto" style={{ color: "var(--text-muted)" }}>
+              Uses your phone&apos;s native telephoto zoom (1.5×–3×), hardware tap-to-focus, and 30ms on-device Google ML Kit OCR for sharp Single Card &amp; 9-Pocket Binder scanning.
             </p>
           </div>
-          <div className="flex gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md mx-auto">
             <button
               type="button"
               onClick={() =>
@@ -1318,9 +1331,10 @@ export default function ScannerPage() {
                   }
                 ).PkmNativeScanner?.openScanner?.("single")
               }
-              className="btn-primary text-xs px-3 py-1.5"
+              className="btn-primary py-3 text-sm font-bold inline-flex items-center justify-center gap-2"
             >
-              Native Single
+              <ScanLine className="w-4 h-4" />
+              <span>Scan Single Card</span>
             </button>
             <button
               type="button"
@@ -1331,13 +1345,36 @@ export default function ScannerPage() {
                   }
                 ).PkmNativeScanner?.openScanner?.("binder")
               }
-              className="btn-secondary text-xs px-3 py-1.5"
+              className="btn-secondary py-3 text-sm font-bold inline-flex items-center justify-center gap-2"
             >
-              Native 9-Pocket
+              <Grid3X3 className="w-4 h-4" />
+              <span>Scan 9-Pocket Binder</span>
+            </button>
+          </div>
+          <div className="pt-2 border-t flex flex-wrap items-center justify-center gap-3 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setForceWebCameraInApp(true)}
+              className="underline opacity-75 hover:opacity-100"
+            >
+              Use Browser Upload / Web Camera Instead
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                (
+                  window as unknown as {
+                    PkmNativeScanner?: { openServerSettings?: () => void };
+                  }
+                ).PkmNativeScanner?.openServerSettings?.()
+              }
+              className="underline opacity-75 hover:opacity-100"
+            >
+              Change Server URL
             </button>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Undoable Quick-Add Toast */}
       {undoToast && (
@@ -1482,7 +1519,8 @@ export default function ScannerPage() {
         </div>
       )}
 
-      {/* Camera Viewfinder — Tap anywhere on video to trigger hardware autofocus */}
+      {/* Camera Viewfinder — Hidden when inside Android App's Native Scanner Launcher */}
+      {(!hasNativeAndroidScanner || scanMode === "pregrade" || forceWebCameraInApp) && (
       <div className="card-surface overflow-hidden">
         <div
           className="relative aspect-[3/4] max-h-[62dvh] w-full bg-black flex items-center justify-center overflow-hidden"
@@ -2002,6 +2040,7 @@ export default function ScannerPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* PRE-GRADING CHECKER REPORT */}
       {scanMode === "pregrade" && preGradeError && (

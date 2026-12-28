@@ -40,6 +40,7 @@ export function TradeCalculator() {
   const [activeSide, setActiveSide] = useState<"give" | "receive">("give");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultCard[]>([]);
+  const [totalMatches, setTotalMatches] = useState(0);
   const [searching, setSearching] = useState(false);
   const [savingSwap, setSavingSwap] = useState(false);
   const [swapMsg, setSwapMsg] = useState<string | null>(null);
@@ -48,17 +49,19 @@ export function TradeCalculator() {
     const q = query.trim();
     if (q.length < 2) {
       setResults([]);
+      setTotalMatches(0);
       return;
     }
     const t = setTimeout(async () => {
       setSearching(true);
       try {
         const res = await fetch(
-          `/api/cards?q=${encodeURIComponent(q)}&limit=10`
+          `/api/cards?q=${encodeURIComponent(q)}&showAll=true&limit=200`
         );
         if (res.ok) {
           const data = await res.json();
           setResults(data.cards ?? []);
+          setTotalMatches(data.pagination?.total ?? (data.cards ?? []).length);
         }
       } finally {
         setSearching(false);
@@ -378,13 +381,13 @@ export function TradeCalculator() {
       <div className="card-surface p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-55 pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-55 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search UK cards (e.g. Charizard ex, Lugia, OBF 125)..."
-              className="input-field input-with-icon text-xs"
+              placeholder="Search UK cards (e.g. Ditto, Charizard ex, OBF 125)..."
+              className="input-field pl-10 text-xs"
             />
           </div>
         </div>
@@ -394,7 +397,13 @@ export function TradeCalculator() {
         )}
 
         {results.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
+          <div className="space-y-1.5">
+            <div className="text-[11px] opacity-70">
+              Showing <strong>{results.length}</strong>
+              {totalMatches > results.length ? ` of ${totalMatches}` : ""} match
+              {results.length === 1 ? "" : "es"}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-96 overflow-y-auto pr-1">
             {results.map((c) => (
               <div
                 key={c.id}
@@ -435,6 +444,7 @@ export function TradeCalculator() {
                 </div>
               </div>
             ))}
+            </div>
           </div>
         )}
       </div>
