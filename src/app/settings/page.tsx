@@ -3,8 +3,14 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
   KeyRound,
   LogOut,
   Palette,
@@ -12,6 +18,7 @@ import {
   RefreshCw,
   Shield,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { THEME_OPTIONS, type ThemeId } from "@/lib/themes";
 import { useTheme } from "@/components/ThemeProvider";
@@ -76,11 +83,26 @@ export default function SettingsPage() {
   const [defaultFormat, setDefaultFormat] = useState("unlimited");
   const [customAiKey, setCustomAiKey] = useState("");
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [themeTab, setThemeTab] = useState<"all" | "standard" | "dark" | "light">("all");
 
   // Password form
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [pwMsg, setPwMsg] = useState<string | null>(null);
+
+  // Import / Export & Collection Reset
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [showResetBox, setShowResetBox] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [resetCustomCols, setResetCustomCols] = useState(true);
+  const [resetWishlist, setResetWishlist] = useState(false);
+  const [resetDecks, setResetDecks] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   // Admin panels
   const [invites, setInvites] = useState<InviteRow[]>([]);
@@ -224,6 +246,78 @@ export default function SettingsPage() {
     setInvites((prev) => prev.filter((i) => i.code !== code));
   };
 
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImportMsg(null);
+    setImportError(null);
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : parsed.items;
+      if (!Array.isArray(list) || list.length === 0) {
+        setImportError("No valid items array found in that JSON file.");
+        return;
+      }
+      const res = await fetch("/api/collection/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: list.slice(0, 1000) }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setImportMsg(
+          `Imported ${data.imported} card entries (${data.skipped} skipped).`
+        );
+      } else {
+        setImportError(data.error ?? "Import failed.");
+      }
+    } catch {
+      setImportError("Could not read JSON file — make sure it is a valid backup.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleCollectionReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resetConfirmText.trim().toUpperCase() !== "DELETE") return;
+    setResetting(true);
+    setResetMsg(null);
+    setResetError(null);
+    try {
+      const res = await fetch("/api/collection/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmation: resetConfirmText.trim(),
+          includeCustomCollections: resetCustomCols,
+          includeWishlist: resetWishlist,
+          includeDecks: resetDecks,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setResetError(data.error ?? "Reset failed.");
+      } else {
+        const d = data.deleted ?? {};
+        const parts = [`${d.collectionItems ?? 0} collection entries`];
+        if (resetCustomCols) parts.push(`${d.customCollections ?? 0} custom collections`);
+        if (resetWishlist) parts.push(`${d.wishlistItems ?? 0} wishlist items`);
+        if (resetDecks) parts.push(`${d.decks ?? 0} decks`);
+        setResetMsg(`Reset complete — deleted ${parts.join(", ")}.`);
+        setResetConfirmText("");
+        setShowResetBox(false);
+      }
+    } catch {
+      setResetError("Network error while resetting collection.");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
@@ -248,59 +342,177 @@ export default function SettingsPage() {
         </button>
       </div>
 
-      {/* Theme Selector */}
+      {/* Compact Dedicated Theme Section (click to open 20-theme selector) */}
       <section className="card-surface p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Palette className="w-5 h-5" style={{ color: "var(--accent)" }} />
-          <h2 className="text-lg font-bold">App Theme</h2>
-        </div>
-        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-          Choose standard Light / Dark / System or pick a Pokémon-inspired palette. Saved to your account across devices.
-        </p>
+        {(() => {
+          const activeOpt =
+            THEME_OPTIONS.find((o) => o.id === theme) ?? THEME_OPTIONS[0];
+          const filteredThemes = THEME_OPTIONS.filter((opt) => {
+            if (themeTab === "standard") return opt.category === "Standard";
+            if (themeTab === "dark")
+              return opt.category === "Pokémon" && opt.tone === "dark";
+            if (themeTab === "light")
+              return opt.category === "Pokémon" && opt.tone === "light";
+            return true;
+          });
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          {THEME_OPTIONS.map((opt) => {
-            const active = theme === opt.id;
-            return (
-              <button
-                key={opt.id}
-                onClick={() => setTheme(opt.id, true)}
-                className="p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2"
-                style={{
-                  backgroundColor: active ? "var(--accent-soft)" : "var(--surface-2)",
-                  borderColor: active ? "var(--accent)" : "var(--border)",
-                }}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1">
-                    {opt.swatches.map((hex, i) => (
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <Palette className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-lg font-bold">App Theme</h2>
+                      <span
+                        className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                        style={{
+                          backgroundColor: "var(--surface-2)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {activeOpt.name}
+                      </span>
+                    </div>
+                    <p
+                      className="text-xs truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {activeOpt.description} · {THEME_OPTIONS.length} themes available
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <div className="hidden sm:flex items-center gap-1">
+                    {activeOpt.swatches.map((hex, i) => (
                       <span
                         key={i}
-                        className="w-4 h-4 rounded-full border border-white/20"
+                        className="w-4 h-4 rounded-full border border-white/25 shadow-sm"
                         style={{ backgroundColor: hex }}
                       />
                     ))}
                   </div>
-                  {active && (
-                    <Check
-                      className="w-4 h-4"
-                      style={{ color: "var(--accent)" }}
-                    />
-                  )}
-                </div>
-                <div>
-                  <div className="font-semibold text-xs">{opt.name}</div>
-                  <div
-                    className="text-[10px] mt-0.5 leading-tight"
-                    style={{ color: "var(--text-muted)" }}
+                  <button
+                    type="button"
+                    onClick={() => setThemePickerOpen((o) => !o)}
+                    className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3.5"
                   >
-                    {opt.category}
+                    <span>
+                      {themePickerOpen ? "Hide Themes" : "Change Theme"}
+                    </span>
+                    {themePickerOpen ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {themePickerOpen && (
+                <div className="space-y-3 pt-3 border-t">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ["all", `All (${THEME_OPTIONS.length})`],
+                          ["standard", "Standard (3)"],
+                          ["dark", "Pokémon Dark (15)"],
+                          ["light", "Pokémon Light (2)"],
+                        ] as const
+                      ).map(([tabKey, label]) => (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          onClick={() => setThemeTab(tabKey)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold border"
+                          style={{
+                            backgroundColor:
+                              themeTab === tabKey
+                                ? "var(--accent)"
+                                : "var(--surface-2)",
+                            color:
+                              themeTab === tabKey
+                                ? "var(--accent-fg)"
+                                : "var(--text)",
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <span
+                      className="text-[11px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Tap any theme to preview &amp; save instantly
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-[420px] overflow-y-auto pr-0.5">
+                    {filteredThemes.map((opt) => {
+                      const active = theme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTheme(opt.id, true)}
+                          className="p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--accent-soft)"
+                              : "var(--surface-2)",
+                            borderColor: active
+                              ? "var(--accent)"
+                              : "var(--border)",
+                          }}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1">
+                              {opt.swatches.map((hex, i) => (
+                                <span
+                                  key={i}
+                                  className="w-4 h-4 rounded-full border border-white/25"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                            {active && (
+                              <Check
+                                className="w-4 h-4"
+                                style={{ color: "var(--accent)" }}
+                              />
+                            )}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-xs leading-snug">
+                              {opt.name}
+                            </div>
+                            <div
+                              className="text-[10px] mt-0.5 leading-tight line-clamp-2"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {opt.description}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              </button>
-            );
-          })}
-        </div>
+              )}
+            </>
+          );
+        })()}
       </section>
 
       {/* Deck, Collector & Privacy Preferences */}
@@ -418,6 +630,87 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      {/* Collection Import, Export & Spreadsheets */}
+      <section className="card-surface p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <FileSpreadsheet className="w-5 h-5" style={{ color: "var(--accent)" }} />
+          <h2 className="text-lg font-bold">
+            Import, Export &amp; Spreadsheets
+          </h2>
+        </div>
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          Export your owned collection with variants, conditions, custom collections, and UK GBP market prices into Microsoft Excel, Google Sheets, or a JSON backup — or restore a previous backup.
+        </p>
+
+        <div className="flex flex-wrap gap-2.5">
+          <a
+            href="/api/collection/export?format=xlsx"
+            className="btn-primary inline-flex items-center gap-1.5 text-xs px-4"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Export Excel / Sheets (.xlsx)</span>
+          </a>
+          <a
+            href="/api/collection/export?format=csv"
+            className="btn-secondary inline-flex items-center gap-1.5 text-xs px-4"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export CSV (.csv)</span>
+          </a>
+          <a
+            href="/api/collection/export?format=json"
+            className="btn-secondary inline-flex items-center gap-1.5 text-xs px-4"
+          >
+            <Download className="w-4 h-4" />
+            <span>Backup JSON (.json)</span>
+          </a>
+          <label className="btn-secondary inline-flex items-center gap-1.5 text-xs px-4 cursor-pointer">
+            <Upload className="w-4 h-4" />
+            <span>{importing ? "Importing..." : "Import JSON Backup"}</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={importing}
+              onChange={handleImportJson}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        <div
+          className="p-3 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 border"
+          style={{ backgroundColor: "var(--surface-2)" }}
+        >
+          <span style={{ color: "var(--text-muted)" }}>
+            <strong>Using Google Sheets?</strong> Download the{" "}
+            <code className="px-1 rounded bg-black/20">.xlsx</code> or{" "}
+            <code className="px-1 rounded bg-black/20">.csv</code> file above, open Google Sheets, and click{" "}
+            <strong>File → Import → Upload</strong> (includes Summary tab &amp; GBP currency formatting).
+          </span>
+          <a
+            href="https://sheets.new"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold shrink-0 underline"
+            style={{ color: "var(--accent)" }}
+          >
+            <span>Open New Google Sheet</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        {importMsg && (
+          <p className="text-xs font-semibold" style={{ color: "var(--success)" }}>
+            {importMsg}
+          </p>
+        )}
+        {importError && (
+          <p className="text-xs font-semibold" style={{ color: "var(--danger)" }}>
+            {importError}
+          </p>
+        )}
+      </section>
+
       {/* Password Change */}
       <section className="card-surface p-5 space-y-4">
         <div className="flex items-center gap-2">
@@ -449,6 +742,150 @@ export default function SettingsPage() {
             {pwMsg && <span className="text-xs font-medium">{pwMsg}</span>}
           </div>
         </form>
+      </section>
+
+      {/* Danger Zone: Full Collection Reset */}
+      <section
+        className="card-surface p-5 space-y-4"
+        style={{ borderColor: "color-mix(in srgb, var(--danger) 50%, var(--border))" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2
+              className="text-lg font-bold flex items-center gap-2"
+              style={{ color: "var(--danger)" }}
+            >
+              <AlertTriangle className="w-5 h-5" />
+              <span>Reset My Collection</span>
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+              Permanently wipe your owned cards to start fresh. Export a JSON or Excel backup above first — this cannot be undone.
+            </p>
+          </div>
+          {!showResetBox && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowResetBox(true);
+                setResetMsg(null);
+                setResetError(null);
+              }}
+              className="btn-secondary text-xs px-4 font-semibold"
+              style={{
+                color: "var(--danger)",
+                borderColor: "var(--danger)",
+              }}
+            >
+              Reset Collection...
+            </button>
+          )}
+        </div>
+
+        {resetMsg && (
+          <p className="text-xs font-semibold" style={{ color: "var(--success)" }}>
+            {resetMsg}
+          </p>
+        )}
+
+        {showResetBox && (
+          <form
+            onSubmit={handleCollectionReset}
+            className="p-4 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: "rgba(239, 68, 68, 0.08)",
+              borderColor: "var(--danger)",
+            }}
+          >
+            <div className="text-xs font-bold" style={{ color: "var(--danger)" }}>
+              Select what to permanently delete from your account:
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2 opacity-90">
+                <input type="checkbox" checked disabled className="w-4 h-4" />
+                <span>All owned cards &amp; graded slabs in My Binder (required)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetCustomCols}
+                  onChange={(e) => setResetCustomCols(e.target.checked)}
+                  className="w-4 h-4"
+                />
+                <span>All Custom Collections (e.g. Ditto Collection)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetWishlist}
+                  onChange={(e) => setResetWishlist(e.target.checked)}
+                  className="w-4 h-4"
+                />
+                <span>Also clear my Card Wishlist</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resetDecks}
+                  onChange={(e) => setResetDecks(e.target.checked)}
+                  className="w-4 h-4"
+                />
+                <span>Also delete all my Saved Decks</span>
+              </label>
+            </div>
+
+            <div className="space-y-1.5 pt-1 max-w-sm">
+              <label className="text-xs font-semibold block">
+                Type <code className="px-1.5 py-0.5 rounded bg-black/25 font-bold">DELETE</code> below to confirm:
+              </label>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="Type DELETE"
+                autoComplete="off"
+                className="input-field text-sm font-mono uppercase"
+              />
+            </div>
+
+            {resetError && (
+              <p className="text-xs font-semibold" style={{ color: "var(--danger)" }}>
+                {resetError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={
+                  resetting ||
+                  resetConfirmText.trim().toUpperCase() !== "DELETE"
+                }
+                className="px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--danger)",
+                  color: "#ffffff",
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>
+                  {resetting ? "Resetting..." : "Permanently Delete Collection"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowResetBox(false);
+                  setResetConfirmText("");
+                  setResetError(null);
+                }}
+                className="btn-secondary text-xs px-4"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       {/* Admin Controls */}

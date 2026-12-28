@@ -1,4 +1,4 @@
-const STATIC_CACHE = "pkm-tcg-builder-static-v2";
+const STATIC_CACHE = "pkm-tcg-builder-static-v3";
 const MEDIA_CACHE = "pkm-tcg-builder-media-v2";
 
 self.addEventListener("install", (event) => {
@@ -6,8 +6,11 @@ self.addEventListener("install", (event) => {
     caches.open(STATIC_CACHE).then((cache) =>
       cache.addAll([
         "/manifest.json",
+        "/apple-touch-icon.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
         "/icon-192.svg",
-        "/icon-512.svg",
         "/card-placeholder.svg",
       ])
     )

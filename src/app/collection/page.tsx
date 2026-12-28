@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Award,
   Camera,
-  Download,
   FolderHeart,
   Grid3X3,
   LayoutList,
@@ -16,7 +15,6 @@ import {
   Star,
   Trash2,
   Unlock,
-  Upload,
 } from "lucide-react";
 import {
   CardDetailModal,
@@ -146,10 +144,9 @@ export default function CollectionPage() {
   const [groupBy, setGroupBy] = useState<
     "none" | "set" | "custom" | "type" | "supertype" | "binder"
   >("none");
-  const [viewMode, setViewMode] = useState<"list" | "binder">("list");
+  const [viewMode, setViewMode] = useState<"list" | "binder">("binder");
   const [inspectCard, setInspectCard] = useState<ExplorerCard | null>(null);
   const [loading, setLoading] = useState(true);
-  const [importMsg, setImportMsg] = useState<string | null>(null);
 
   const loadCollection = useCallback(async () => {
     setLoading(true);
@@ -267,39 +264,6 @@ export default function CollectionPage() {
     if (activeCustomColId === id) setActiveCustomColId("");
     await loadCustomCollections();
     await loadCollection();
-  };
-
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportMsg(null);
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : parsed.items;
-      if (!Array.isArray(list) || list.length === 0) {
-        setImportMsg("No valid items array found in JSON file.");
-        return;
-      }
-      const res = await fetch("/api/collection/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: list.slice(0, 1000) }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setImportMsg(
-          `Imported ${data.imported} entries (${data.skipped} skipped).`
-        );
-        loadCollection();
-        loadSets();
-      } else {
-        setImportMsg(data.error ?? "Import failed");
-      }
-    } catch {
-      setImportMsg("Invalid JSON file.");
-    }
-    e.target.value = "";
   };
 
   const filteredItems = useMemo(() => {
@@ -941,43 +905,7 @@ export default function CollectionPage() {
             Set Progress ({sets.length})
           </button>
         </div>
-
-        <div className="flex items-center gap-2">
-          <a
-            href="/api/collection/export?format=csv"
-            className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>CSV</span>
-          </a>
-          <a
-            href="/api/collection/export?format=json"
-            className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>JSON</span>
-          </a>
-          <label className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3 cursor-pointer">
-            <Upload className="w-3.5 h-3.5" />
-            <span>Import</span>
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportJson}
-              className="hidden"
-            />
-          </label>
-        </div>
       </div>
-
-      {importMsg && (
-        <div
-          className="card-surface p-3 text-xs font-medium"
-          style={{ color: "var(--success)" }}
-        >
-          {importMsg}
-        </div>
-      )}
 
       {/* TAB: CUSTOM COLLECTIONS */}
       {tab === "custom" && (
