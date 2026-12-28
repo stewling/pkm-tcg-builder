@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BookOpen,
   Camera,
   FolderHeart,
   Heart,
@@ -41,6 +42,7 @@ const MOBILE_NAV = [
 
 const DESKTOP_NAV = [
   { href: "/collection", label: "My Collection", icon: Library },
+  { href: "/pokedex", label: "Pokédex", icon: BookOpen },
   { href: "/cards", label: "UK Card Explorer", icon: Search },
   { href: "/scan", label: "Card Scanner", icon: Camera },
   { href: "/wishlist", label: "Wishlist", icon: Heart },
@@ -203,7 +205,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </Link>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          <Link
+            href="/pokedex"
+            aria-label="National Pokédex"
+            className="p-2.5 rounded-xl"
+            style={{
+              backgroundColor:
+                pathname === "/pokedex" ? "var(--accent-soft)" : "transparent",
+              color:
+                pathname === "/pokedex" ? "var(--accent)" : "var(--text)",
+            }}
+          >
+            <BookOpen className="w-5 h-5" />
+          </Link>
           <Link
             href="/wishlist"
             aria-label="Wishlist"
