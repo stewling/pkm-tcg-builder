@@ -56,4 +56,26 @@ describe("Local OCR Pokemon Dictionary Snapping & Set Code Parsing", () => {
       expect.arrayContaining(["4", "04", "004"])
     );
   });
+
+  it("parses MEP and SVP Black Star Promo footers without slashes and generates promo localId variants", () => {
+    const mep = parseOcrFields(
+      "BASIC Pikachu HP 70",
+      "Illus. REND  I  MEP EN 053"
+    );
+    expect(mep.guessedName).toBe("Pikachu");
+    expect(mep.guessedSetCode).toBe("MEP");
+    expect(mep.guessedNumber).toBe("53");
+    expect(mep.guessedSetTotal).toBeNull();
+
+    const svp = parseOcrFields(
+      "BASIC Charmander HP 70",
+      "G  SVP EN 044"
+    );
+    expect(svp.guessedSetCode).toBe("SVP");
+    expect(svp.guessedNumber).toBe("44");
+
+    expect(buildLocalIdVariants("53", "MEP")).toEqual(
+      expect.arrayContaining(["53", "053", "MEP53", "MEP053"])
+    );
+  });
 });

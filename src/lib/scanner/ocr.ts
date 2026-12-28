@@ -277,11 +277,24 @@ export function parseOcrFields(
       guessedNumber = allFracs[0][1].replace(/^0+(?=\d)/, "");
       guessedSetTotal = allFracs[0][2].replace(/^0+(?=\d)/, "");
     } else {
-      const promoMatch = footerText.match(
-        /\b((?:SVP|SWSH|SM|XY|BW|MEP)\s*\d{1,3})\b/i
+      // Modern & classic Black Star Promos print without a "/total" slash:
+      // e.g. "MEP EN 053", "SVP EN 044", "SWSH001", "PR-SV 044", "SM01", "XY123"
+      const modernPromoMatch = footerText.match(
+        /\b(MEP|SVP|SWSH|PR-SV|PR-SW|PR-SM|PR-XY|SM|XY|BW)\s*(?:EN\s*)?(\d{1,3}[a-z]?)\b/i
       );
-      if (promoMatch) {
-        guessedNumber = promoMatch[1].replace(/\s+/g, "");
+      if (modernPromoMatch) {
+        const rawCode = modernPromoMatch[1].toUpperCase();
+        guessedSetCode =
+          rawCode === "PR-SV"
+            ? "SVP"
+            : rawCode === "PR-SW"
+              ? "SWSH"
+              : rawCode === "PR-SM"
+                ? "SM"
+                : rawCode === "PR-XY"
+                  ? "XY"
+                  : rawCode;
+        guessedNumber = modernPromoMatch[2].replace(/^0+(?=\d)/, "");
       }
     }
   }
@@ -369,7 +382,10 @@ export async function runLocalCardOcr(
       const botNormRes = await worker.recognize(bottomNormal);
       const botNormText = botNormRes.data.text.trim();
       let botInvText = "";
-      if (!/\d{1,3}\s*\/\s*\d{1,3}/.test(botNormText)) {
+      if (
+        !/\d{1,3}\s*\/\s*\d{1,3}/.test(botNormText) &&
+        !/\b(?:MEP|SVP|SWSH|SM|XY|BW)\s*(?:EN\s*)?\d{1,3}\b/i.test(botNormText)
+      ) {
         const botInvRes = await worker.recognize(bottomInverted);
         botInvText = botInvRes.data.text.trim();
       }

@@ -17,6 +17,7 @@ import {
   CardDetailModal,
   type ExplorerCard,
 } from "@/components/CardDetailModal";
+import { AddPromoCardModal } from "@/components/AddPromoCardModal";
 import { EnergyOrb } from "@/components/EnergyBadge";
 import { formatGbp } from "@/lib/pricing";
 
@@ -76,6 +77,8 @@ export default function CardsExplorerPage() {
   >([]);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [showAddPromoModal, setShowAddPromoModal] = useState(false);
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -98,6 +101,13 @@ export default function CardsExplorerPage() {
     fetch("/api/custom-collections")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.collections && setCustomCollections(d.collections))
+      .catch(() => {});
+
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user?.role === "admin") setIsAdmin(true);
+      })
       .catch(() => {});
   }, []);
 
@@ -281,22 +291,35 @@ export default function CardsExplorerPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            setMassMode((m) => {
-              if (m) setSelectedQty({});
-              return !m;
-            });
-          }}
-          className={
-            massMode
-              ? "btn-primary inline-flex items-center gap-1.5 text-xs px-3.5"
-              : "btn-secondary inline-flex items-center gap-1.5 text-xs px-3.5"
-          }
-        >
-          <CheckSquare className="w-4 h-4" />
-          <span>{massMode ? "Exit Mass Select" : "Mass Select"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowAddPromoModal(true)}
+              className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3.5"
+              title="Add a missing promo or newly released UK card"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Promo / Card</span>
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setMassMode((m) => {
+                if (m) setSelectedQty({});
+                return !m;
+              });
+            }}
+            className={
+              massMode
+                ? "btn-primary inline-flex items-center gap-1.5 text-xs px-3.5"
+                : "btn-secondary inline-flex items-center gap-1.5 text-xs px-3.5"
+            }
+          >
+            <CheckSquare className="w-4 h-4" />
+            <span>{massMode ? "Exit Mass Select" : "Mass Select"}</span>
+          </button>
+        </div>
       </div>
 
       {toast && (
@@ -841,6 +864,18 @@ export default function CardsExplorerPage() {
           card={selectedCard}
           onClose={() => setSelectedCard(null)}
           onUpdated={loadCards}
+        />
+      )}
+
+      {showAddPromoModal && sets.length > 0 && (
+        <AddPromoCardModal
+          sets={sets}
+          defaultSetId={setId}
+          onClose={() => setShowAddPromoModal(false)}
+          onCreated={(msg) => {
+            showToast(msg);
+            loadCards();
+          }}
         />
       )}
     </div>

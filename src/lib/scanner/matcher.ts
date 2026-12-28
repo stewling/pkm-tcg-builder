@@ -104,7 +104,10 @@ export function normalizeCardNumber(raw: string | null | undefined): string {
  * Generates exact + zero-padded localId lookup variants so Postgres index queries
  * match both classic unpadded IDs ("26") and modern TCGdex padded IDs ("026", "0026").
  */
-export function buildLocalIdVariants(raw: string | null | undefined): string[] {
+export function buildLocalIdVariants(
+  raw: string | null | undefined,
+  setHint?: string | null
+): string[] {
   if (!raw) return [];
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -115,14 +118,19 @@ export function buildLocalIdVariants(raw: string | null | undefined): string[] {
     const prefix = m[1];
     const numStr = m[2].replace(/^0+(?=\d)/, "");
     const suffix = m[3];
-    set.add(`${prefix}${numStr}${suffix}`);
-    if (numStr.length < 2) set.add(`${prefix}${numStr.padStart(2, "0")}${suffix}`);
-    if (numStr.length < 3) set.add(`${prefix}${numStr.padStart(3, "0")}${suffix}`);
-    if (prefix) {
-      const up = prefix.toUpperCase();
-      set.add(`${up}${numStr}${suffix}`);
-      if (numStr.length < 2) set.add(`${up}${numStr.padStart(2, "0")}${suffix}`);
-      if (numStr.length < 3) set.add(`${up}${numStr.padStart(3, "0")}${suffix}`);
+    const prefixes = new Set<string>([prefix]);
+    if (prefix) prefixes.add(prefix.toUpperCase());
+    if (!prefix && setHint) {
+      const cleanHint = setHint.trim().toUpperCase();
+      if (/^(MEP|SVP|SWSH|SM|XY|BW)$/.test(cleanHint)) {
+        prefixes.add(cleanHint);
+      }
+    }
+
+    for (const p of prefixes) {
+      set.add(`${p}${numStr}${suffix}`);
+      if (numStr.length < 2) set.add(`${p}${numStr.padStart(2, "0")}${suffix}`);
+      if (numStr.length < 3) set.add(`${p}${numStr.padStart(3, "0")}${suffix}`);
     }
   }
   return Array.from(set);
@@ -141,8 +149,9 @@ export async function queryCandidatesFromTextHints(hints: {
   const priorityConditions = [];
   const broadConditions = [];
 
-  const numVariants = buildLocalIdVariants(hints.number);
+  const numVariants = buildLocalIdVariants(hints.number, hints.setHint);
   const cleanHintNum = normalizeCardNumber(hints.number);
+  const cleanSetHint = (hints.setHint ?? "").trim();
   const setTotalInt = hints.setTotal
     ? Number.parseInt(hints.setTotal.replace(/\D/g, ""), 10)
     : Number.NaN;
@@ -151,6 +160,18 @@ export async function queryCandidatesFromTextHints(hints: {
   if (numVariants.length > 0) {
     priorityConditions.push(inArray(cards.localId, numVariants));
     broadConditions.push(inArray(cards.localId, numVariants));
+    if (cleanSetHint.length >= 2) {
+      exactConditions.push(
+        and(
+          inArray(cards.localId, numVariants),
+          or(
+            ilike(cardSets.id, `%${cleanSetHint}%`),
+            ilike(cardSets.ptcgoCode, cleanSetHint),
+            ilike(cardSets.name, `%${cleanSetHint}%`)
+          )
+        )
+      );
+    }
     if (hasSetTotal) {
       exactConditions.push(
         and(
@@ -282,7 +303,11 @@ export async function queryCandidatesFromTextHints(hints: {
     let score = 0;
     if (cleanHintNum) {
       const rowCleanNum = normalizeCardNumber(row.localId);
-      if (rowCleanNum === cleanHintNum) {
+      const rowStrippedPromo = rowCleanNum.replace(/^(mep|svp|swsh|sm|xy|bw)/, "");
+      if (
+        rowCleanNum === cleanHintNum ||
+        (rowStrippedPromo && rowStrippedPromo === cleanHintNum)
+      ) {
         score += 0.45;
       }
     }
@@ -316,11 +341,12 @@ export async function queryCandidatesFromTextHints(hints: {
     if (hints.setHint) {
       const sh = hints.setHint.toLowerCase();
       if (
+        row.setId.toLowerCase() === sh ||
         row.setId.toLowerCase().includes(sh) ||
         row.setName.toLowerCase().includes(sh) ||
         (row.ptcgoCode ?? "").toLowerCase() === sh
       ) {
-        score += 0.2;
+        score += 0.25;
       }
     }
     // Attack name confirmation (e.g. "Peer At" instantly distinguishes 30th Celebration Pikachu from 100+ other Pikachus!)

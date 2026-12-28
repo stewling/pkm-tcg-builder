@@ -120,9 +120,82 @@ export function isSubsetOrPromoSetName(setName: string): boolean {
 }
 
 /**
+ * Resolves official Limitless TCG CDN artwork URLs for dedicated English Black Star Promo series
+ * (MEP Mega Evolution Promos, SVP Scarlet & Violet Promos, SWSH, SM, XY, BW).
+ * Returns null for non-promo sets or non-numeric subset/gallery cards (GG22, TG05, SV042).
+ */
+export function resolveLimitlessPromoCdnUrls(params: {
+  setId: string;
+  setName: string;
+  ptcgoCode?: string | null;
+  localId: string;
+}): { smallUrl: string; largeUrl: string; folder: string } | null {
+  const sid = params.setId.trim().toLowerCase();
+  const sname = params.setName.trim().toLowerCase();
+  const code = (params.ptcgoCode ?? "").trim().toUpperCase();
+  const rawLocal = params.localId.trim();
+
+  let folder: string | null = null;
+  if (
+    sid === "mep" ||
+    code === "MEP" ||
+    /\bmep\b|mega evolution.*promo/i.test(sname)
+  ) {
+    folder = "MEP";
+  } else if (
+    sid === "svp" ||
+    code === "SVP" ||
+    code === "PR-SV" ||
+    /\bsvp\b|scarlet\s*&\s*violet.*promo/i.test(sname)
+  ) {
+    folder = "SVP";
+  } else if (
+    sid === "swshp" ||
+    code === "PR-SW" ||
+    code === "SWSH" ||
+    /sword\s*&\s*shield.*promo/i.test(sname)
+  ) {
+    folder = "PR-SW";
+  } else if (
+    sid === "smp" ||
+    code === "PR-SM" ||
+    /sun\s*&\s*moon.*promo/i.test(sname)
+  ) {
+    folder = "PR-SM";
+  } else if (
+    sid === "xyp" ||
+    code === "PR-XY" ||
+    /\bxy\b.*promo/i.test(sname)
+  ) {
+    folder = "PR-XY";
+  } else if (
+    sid === "bwp" ||
+    code === "PR-BLW" ||
+    /black\s*&\s*white.*promo/i.test(sname)
+  ) {
+    folder = "PR-BLW";
+  }
+
+  if (!folder) return null;
+
+  // Accept pure numeric ("001", "53") or promo-prefixed ("MEP053", "SVP044", "SWSH001", "SM01", "XY01", "BW01")
+  const numMatch = rawLocal.match(
+    /^(?:MEP|SVP|SWSH|SM|XY|BW|PR-SV|PR-SW|PR-SM|PR-XY|PR-BLW)?0*(\d{1,3})$/i
+  );
+  if (!numMatch) return null;
+
+  const padded = numMatch[1].padStart(3, "0");
+  return {
+    folder,
+    smallUrl: `${LIMITLESS_CDN_BASE}/${folder}/${folder}_${padded}_R_EN_SM.png`,
+    largeUrl: `${LIMITLESS_CDN_BASE}/${folder}/${folder}_${padded}_R_EN_LG.png`,
+  };
+}
+
+/**
  * Limitless TCG CDN uses strictly numeric main-set card numbers (e.g. CRZ_022_R_EN_SM.png).
  * Prefix-numbered cards like GG22 (Galarian Gallery), TG05 (Trainer Gallery), SV042 (Shiny Vault),
- * RC10 (Radiant Collection), or SWSH001 (Promos) must NEVER have their prefix stripped for Limitless,
+ * or RC10 (Radiant Collection) must NEVER have their prefix stripped for Limitless,
  * otherwise e.g. Ditto #GG22 would wrongly receive Simisear V #022!
  */
 export function isSafeForLimitlessCdnFallback(
@@ -139,6 +212,13 @@ export function isMismatchedLimitlessUrl(
   localId: string
 ): boolean {
   if (!imageUrl || !imageUrl.toLowerCase().includes("limitlesstcg")) {
+    return false;
+  }
+  // Dedicated Black Star Promo Limitless CDN folders (MEP, SVP, PR-SW, PR-SM, PR-XY, PR-BLW) are exact 1:1 promo scans
+  if (
+    /\/tpci\/(MEP|SVP|PR-SW|PR-SM|PR-XY|PR-BLW)\//i.test(imageUrl) &&
+    /promo|\bmep\b|\bsvp\b/i.test(setName)
+  ) {
     return false;
   }
   return !isSafeForLimitlessCdnFallback(setName, localId);
@@ -575,53 +655,97 @@ async function enrichMissingArtworkFromExternalSources(): Promise<number> {
     }
   }
 
-  // 2) Limitless TCG CDN fallback ONLY for truly missing main-set cards with strictly numeric localIds
-  const stillMissingWithCode = await db
+  // 2) Limitless TCG CDN fallback for:
+  //    (a) Dedicated Black Star Promo sets (MEP, SVP, SWSH, SM, XY, BW) whose official scans live on /tpci/MEP/, /tpci/SVP/, etc.
+  //    (b) Truly missing main-set cards with strictly numeric localIds (never subset cards like GG22/TG05/SV042!)
+  const stillMissingForLimitless = await db
     .select({
       id: cards.id,
+      setId: cards.setId,
       localId: cards.localId,
+      imageSmall: cards.imageSmall,
       ptcgoCode: cardSets.ptcgoCode,
       setName: cardSets.name,
     })
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
     .where(
-      sql`${cardSets.ptcgoCode} <> '' AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL)`
+      sql`(
+        ${cards.imageSmall} = ''
+        OR ${cards.imageSmall} IS NULL
+        OR (${cards.localThumbPath} = '' AND ${cardFingerprints.cardId} IS NULL)
+      ) AND (
+        ${cardSets.ptcgoCode} <> ''
+        OR ${cardSets.id} IN ('mep', 'svp', 'swshp', 'smp', 'xyp', 'bwp')
+        OR ${cardSets.name} ILIKE '%promo%'
+      )`
     )
     .orderBy(sql`${cardSets.releaseDate} DESC`)
-    .limit(200);
+    .limit(800);
 
-  const safeLimitlessRows = stillMissingWithCode.filter((row) =>
-    isSafeForLimitlessCdnFallback(row.setName, row.localId)
-  );
+  const limitlessTargets: Array<{
+    id: string;
+    smallUrl: string;
+    largeUrl: string;
+  }> = [];
 
-  if (safeLimitlessRows.length > 0) {
-    let limitlessFixed = 0;
-    await runWithConcurrency(safeLimitlessRows, 8, async (row) => {
+  for (const row of stillMissingForLimitless) {
+    // Dedicated Black Star Promo URL (e.g. MEP_053_R_EN_SM.png, SVP_044_R_EN_SM.png)
+    const promoUrls = resolveLimitlessPromoCdnUrls({
+      setId: row.setId,
+      setName: row.setName,
+      ptcgoCode: row.ptcgoCode,
+      localId: row.localId,
+    });
+    if (promoUrls) {
+      if (row.imageSmall !== promoUrls.smallUrl) {
+        limitlessTargets.push({
+          id: row.id,
+          smallUrl: promoUrls.smallUrl,
+          largeUrl: promoUrls.largeUrl,
+        });
+      }
+      continue;
+    }
+
+    // Standard numeric main-set card only
+    if (
+      (!row.imageSmall || row.imageSmall === "") &&
+      isSafeForLimitlessCdnFallback(row.setName, row.localId)
+    ) {
       const code = (row.ptcgoCode ?? "").trim().toUpperCase();
-      if (!/^[A-Z0-9]{2,5}$/.test(code)) return;
+      if (!/^[A-Z0-9]{2,5}$/.test(code)) continue;
       const padded = row.localId.trim().padStart(3, "0");
-      const smallUrl = `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_SM.png`;
-      const largeUrl = `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_LG.png`;
+      limitlessTargets.push({
+        id: row.id,
+        smallUrl: `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_SM.png`,
+        largeUrl: `${LIMITLESS_CDN_BASE}/${code}/${code}_${padded}_R_EN_LG.png`,
+      });
+    }
+  }
 
-      if (await urlReturnsImage(smallUrl)) {
+  if (limitlessTargets.length > 0) {
+    let limitlessFixed = 0;
+    await runWithConcurrency(limitlessTargets, 8, async (item) => {
+      if (await urlReturnsImage(item.smallUrl)) {
         await db
           .update(cards)
           .set({
-            imageSmall: smallUrl,
-            imageLarge: largeUrl,
+            imageSmall: item.smallUrl,
+            imageLarge: item.largeUrl,
             localThumbPath: "",
             localHighResPath: "",
             updatedAt: new Date(),
           })
-          .where(eq(cards.id, row.id));
+          .where(eq(cards.id, item.id));
         enrichedCards += 1;
         limitlessFixed += 1;
       }
     });
     if (limitlessFixed > 0) {
       console.log(
-        `[sync:artwork-fallback] Rescued ${limitlessFixed} artworks via Limitless TCG CDN.`
+        `[sync:artwork-fallback] Rescued ${limitlessFixed} artworks (including Black Star Promos) via Limitless TCG CDN.`
       );
     }
   }

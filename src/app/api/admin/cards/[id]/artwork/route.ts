@@ -13,6 +13,7 @@ import {
   autoCropCardBuffer,
   computeVisualFingerprint,
 } from "@/lib/scanner/fingerprint";
+import { invalidateFingerprintCache } from "@/lib/scanner/matcher";
 
 export const dynamic = "force-dynamic";
 
@@ -145,6 +146,7 @@ export async function POST(
           updatedAt: new Date(),
         },
       });
+    invalidateFingerprintCache();
   } catch (err) {
     console.warn(`[admin:artwork] Fingerprint error for ${card.id}:`, String(err));
   }

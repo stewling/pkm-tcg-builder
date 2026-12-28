@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isMismatchedLimitlessUrl,
   isSafeForLimitlessCdnFallback,
+  resolveLimitlessPromoCdnUrls,
 } from "@/lib/sync/catalog-sync";
 import { matchCardNameToDexIds } from "@/lib/pokedex";
 
@@ -54,6 +55,60 @@ describe("Artwork Fallback & Exact Species Guards", () => {
         "GG22"
       )
     ).toBe(false);
+
+    // Dedicated MEP / SVP Black Star Promo Limitless CDN URLs ARE valid and NOT flagged
+    expect(
+      isMismatchedLimitlessUrl(
+        "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/MEP/MEP_053_R_EN_SM.png",
+        "MEP Black Star Promos",
+        "053"
+      )
+    ).toBe(false);
+  });
+
+  it("resolves dedicated Black Star Promo Limitless CDN URLs for MEP, SVP, and SWSH promos", () => {
+    const mep = resolveLimitlessPromoCdnUrls({
+      setId: "mep",
+      setName: "MEP Black Star Promos",
+      ptcgoCode: "",
+      localId: "53",
+    });
+    expect(mep?.smallUrl).toBe(
+      "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/MEP/MEP_053_R_EN_SM.png"
+    );
+    expect(mep?.largeUrl).toBe(
+      "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/MEP/MEP_053_R_EN_LG.png"
+    );
+
+    const svp = resolveLimitlessPromoCdnUrls({
+      setId: "svp",
+      setName: "SVP Black Star Promos",
+      ptcgoCode: "PR-SV",
+      localId: "044",
+    });
+    expect(svp?.smallUrl).toBe(
+      "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/SVP/SVP_044_R_EN_SM.png"
+    );
+
+    const swsh = resolveLimitlessPromoCdnUrls({
+      setId: "swshp",
+      setName: "SWSH Black Star Promos",
+      ptcgoCode: "PR-SW",
+      localId: "SWSH001",
+    });
+    expect(swsh?.smallUrl).toBe(
+      "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/PR-SW/PR-SW_001_R_EN_SM.png"
+    );
+
+    // Must never resolve for Galarian Gallery / Classic Collection subsets
+    expect(
+      resolveLimitlessPromoCdnUrls({
+        setId: "swsh12pt5gg",
+        setName: "Crown Zenith Galarian Gallery",
+        ptcgoCode: "CRZ",
+        localId: "GG22",
+      })
+    ).toBeNull();
   });
 
   it("never matches Mewtwo cards under Mew (#0151) while keeping true Mew & Tag Team cards", () => {
