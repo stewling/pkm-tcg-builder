@@ -82,21 +82,42 @@ export async function createSession(userId: string): Promise<string> {
   return rawToken;
 }
 
-export function attachSessionCookie(res: NextResponse, rawToken: string): void {
+export function isRequestHttps(req?: NextRequest): boolean {
+  if (req) {
+    if (env.trustProxy) {
+      const proto = req.headers
+        .get("x-forwarded-proto")
+        ?.split(",")[0]
+        ?.trim()
+        .toLowerCase();
+      if (proto === "https") return true;
+      if (proto === "http") return false;
+    }
+    if (req.nextUrl?.protocol === "https:") return true;
+    if (req.nextUrl?.protocol === "http:") return false;
+  }
+  return isHttpsOrigin();
+}
+
+export function attachSessionCookie(
+  res: NextResponse,
+  rawToken: string,
+  req?: NextRequest
+): void {
   res.cookies.set(SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
     sameSite: "lax",
-    secure: isHttpsOrigin() || env.nodeEnv === "production",
+    secure: isRequestHttps(req),
     path: "/",
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
 }
 
-export function clearSessionCookie(res: NextResponse): void {
+export function clearSessionCookie(res: NextResponse, req?: NextRequest): void {
   res.cookies.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: isHttpsOrigin() || env.nodeEnv === "production",
+    secure: isRequestHttps(req),
     path: "/",
     maxAge: 0,
   });

@@ -73,6 +73,6 @@ export async function POST(req: NextRequest) {
       role: user.role,
     },
   });
-  attachSessionCookie(res, sessionToken);
+  attachSessionCookie(res, sessionToken, req);
   return res;
 }

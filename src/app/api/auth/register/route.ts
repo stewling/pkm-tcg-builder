@@ -153,6 +153,6 @@ export async function POST(req: NextRequest) {
     },
     { status: 201 }
   );
-  attachSessionCookie(res, sessionToken);
+  attachSessionCookie(res, sessionToken, req);
   return res;
 }
