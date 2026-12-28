@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Award,
   Camera,
   Check,
+  RotateCcw,
   Search,
   Sparkles,
   Upload,
@@ -36,7 +37,9 @@ interface ScanResponse {
 
 export default function ScannerPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const guideRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -50,85 +53,133 @@ export default function ScannerPage() {
   const [gradeValue, setGradeValue] = useState("10");
   const [sessionLog, setSessionLog] = useState<string[]>([]);
 
-  useEffect(() => {
-    let active = true;
-    async function initCamera() {
-      if (
-        typeof navigator === "undefined" ||
-        !navigator.mediaDevices?.getUserMedia
-      ) {
-        setCameraError(
-          "Live camera unavailable (requires HTTPS or camera permission). Use the Photo Upload button below."
-        );
-        return;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 1920 },
-          },
-          audio: false,
-        });
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        setCameraReady(true);
-      } catch {
-        setCameraError(
-          "Could not open rear camera. Use 'Take / Upload Photo' below (works on all iOS & Android phones)."
-        );
-      }
+  const startCamera = useCallback(async () => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setCameraError(
+        "Live camera unavailable (requires HTTPS or camera permission). Use Photo / Upload below."
+      );
+      return;
     }
-    initCamera();
 
-    return () => {
-      active = false;
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-    };
+    try {
+      // Reuse active live stream if still running
+      const existing = streamRef.current;
+      const isLive =
+        existing &&
+        existing.getVideoTracks().some((t) => t.readyState === "live");
+
+      const stream = isLive
+        ? existing
+        : await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: "environment" },
+              width: { ideal: 1280 },
+              height: { ideal: 1920 },
+            },
+            audio: false,
+          });
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        if (videoRef.current.srcObject !== stream) {
+          videoRef.current.srcObject = stream;
+        }
+        await videoRef.current.play().catch(() => {});
+      }
+      setCameraError(null);
+      setCameraReady(true);
+    } catch {
+      setCameraError(
+        "Could not open rear camera. Use 'Photo / Upload' below (works on all iOS & Android phones)."
+      );
+    }
   }, []);
 
+  useEffect(() => {
+    startCamera();
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, [startCamera]);
+
+  const resetForNextScan = useCallback(() => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setResult(null);
+    setLastBlob(null);
+    // Guarantee the kept-mounted video stays playing cleanly on iOS & Android
+    if (videoRef.current) {
+      if (streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {
+        startCamera();
+      });
+    }
+  }, [previewUrl, startCamera]);
+
   /**
-   * Crops and compresses an image/video frame to a crisp ~200-350 KB JPEG (63:88 card ratio)
-   * so reverse-proxy upload limits are never hit and local server matching is super fast.
+   * Captures the exact card region inside the on-screen dashed alignment guide,
+   * accurately accounting for CSS `object-cover` scaling on phone cameras.
    */
-  const compressToCardBlob = (
-    source: HTMLVideoElement | HTMLImageElement,
-    srcW: number,
-    srcH: number,
-    cropToGuide: boolean
-  ): Promise<Blob | null> => {
+  const captureLiveVideoCrop = (): Promise<Blob | null> => {
     return new Promise((resolve) => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight) return resolve(null);
+
       const canvas = document.createElement("canvas");
       canvas.width = 630;
       canvas.height = 880;
       const ctx = canvas.getContext("2d");
       if (!ctx) return resolve(null);
 
-      if (cropToGuide) {
-        // Crop centered 63:88 box matching the viewfinder alignment frame
-        const targetRatio = 63 / 88;
-        let cropW = srcW * 0.78;
-        let cropH = cropW / targetRatio;
-        if (cropH > srcH * 0.85) {
-          cropH = srcH * 0.85;
-          cropW = cropH * targetRatio;
-        }
-        const sx = (srcW - cropW) / 2;
-        const sy = (srcH - cropH) / 2;
-        ctx.drawImage(source, sx, sy, cropW, cropH, 0, 0, 630, 880);
+      const vRect = video.getBoundingClientRect();
+      const gRect = guideRef.current?.getBoundingClientRect();
+
+      if (vRect.width > 0 && vRect.height > 0 && gRect) {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const scale = Math.max(vRect.width / vw, vRect.height / vh);
+        const renderedW = vw * scale;
+        const renderedH = vh * scale;
+        const offsetX = (renderedW - vRect.width) / 2;
+        const offsetY = (renderedH - vRect.height) / 2;
+
+        const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
+        const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
+        const sw = Math.min(vw - sx, gRect.width / scale);
+        const sh = Math.min(vh - sy, gRect.height / scale);
+
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 630, 880);
       } else {
-        ctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, 630, 880);
+        ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, 630, 880);
       }
 
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.84);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
+    });
+  };
+
+  /**
+   * Compresses uploaded photos preserving aspect ratio so server-side auto-crop
+   * detects the exact card rectangle cleanly without distorting proportions.
+   */
+  const compressUploadedImage = (img: HTMLImageElement): Promise<Blob | null> => {
+    return new Promise((resolve) => {
+      const maxDim = 1200;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(null);
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
     });
   };
 
@@ -155,14 +206,11 @@ export default function ScannerPage() {
   };
 
   const handleLiveCapture = async () => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
-    const blob = await compressToCardBlob(
-      video,
-      video.videoWidth,
-      video.videoHeight,
-      true
-    );
+    if (previewUrl) {
+      resetForNextScan();
+      return;
+    }
+    const blob = await captureLiveVideoCrop();
     if (!blob) return;
     setLastBlob(blob);
     setPreviewUrl(URL.createObjectURL(blob));
@@ -175,14 +223,10 @@ export default function ScannerPage() {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const blob = await compressToCardBlob(
-        img,
-        img.naturalWidth,
-        img.naturalHeight,
-        false
-      );
+      const blob = await compressUploadedImage(img);
       URL.revokeObjectURL(url);
       if (!blob) return;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
       setLastBlob(blob);
       setPreviewUrl(URL.createObjectURL(blob));
       await submitScan(blob, false);
@@ -210,10 +254,8 @@ export default function ScannerPage() {
         `${quantity}× ${candidate.name} (${candidate.setName} #${candidate.localId})${isGraded ? ` [${gradingCompany} ${gradeValue}]` : ` [${variant}]`}`,
         ...prev,
       ]);
-      setResult(null);
-      setPreviewUrl(null);
-      setLastBlob(null);
       setQuantity(1);
+      resetForNextScan();
     }
   };
 
@@ -225,40 +267,45 @@ export default function ScannerPage() {
           <span>Local-First Card Scanner</span>
         </h1>
         <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
-          Matches cards locally on your server first (visual fingerprints + local OCR = 0 AI credits). Optional AI Vision fallback is only used if you tap it for glare/holos.
+          Matches cards locally on your server first (auto-crop + visual fingerprints + dual-polarity OCR = 0 AI credits). Optional AI Vision fallback is available for glare/holos.
         </p>
       </div>
 
-      {/* Camera Viewfinder */}
+      {/* Camera Viewfinder — <video> stays permanently mounted so rescanning NEVER goes black */}
       <div className="card-surface overflow-hidden">
         <div className="relative aspect-[3/4] max-h-[58dvh] w-full bg-black flex items-center justify-center overflow-hidden">
-          {previewUrl ? (
-            <img
-              src={previewUrl}
-              alt="Captured card"
-              className="w-full h-full object-contain"
-            />
-          ) : (
-            <>
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                autoPlay
-                className="w-full h-full object-cover"
-              />
-              {/* Card Alignment Guide (63:88 ratio) */}
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-                <div
-                  className="aspect-[63/88] h-[82%] max-w-[82%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-end justify-center pb-3"
-                  style={{ borderColor: "var(--accent)" }}
-                >
-                  <span className="text-[11px] font-semibold bg-black/70 text-white px-2.5 py-1 rounded-full">
-                    Align card edges inside frame
-                  </span>
-                </div>
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            autoPlay
+            className="w-full h-full object-cover"
+          />
+
+          {/* Card Alignment Guide (63:88 ratio) */}
+          {!previewUrl && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5">
+              <div
+                ref={guideRef}
+                className="aspect-[63/88] h-[84%] max-w-[84%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-end justify-center pb-3"
+                style={{ borderColor: "var(--accent)" }}
+              >
+                <span className="text-[11px] font-semibold bg-black/75 text-white px-2.5 py-1 rounded-full">
+                  Fill this frame with the card
+                </span>
               </div>
-            </>
+            </div>
+          )}
+
+          {/* Captured Preview Overlay (sits above live <video> without unmounting it) */}
+          {previewUrl && (
+            <div className="absolute inset-0 bg-black flex items-center justify-center">
+              <img
+                src={previewUrl}
+                alt="Captured card"
+                className="w-full h-full object-contain"
+              />
+            </div>
           )}
         </div>
 
@@ -270,14 +317,25 @@ export default function ScannerPage() {
           )}
 
           <div className="grid grid-cols-2 gap-2.5">
-            <button
-              onClick={handleLiveCapture}
-              disabled={!cameraReady || scanning}
-              className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
-            >
-              <Camera className="w-4 h-4" />
-              <span>{scanning ? "Matching..." : "Scan Card"}</span>
-            </button>
+            {previewUrl ? (
+              <button
+                onClick={resetForNextScan}
+                disabled={scanning}
+                className="btn-primary flex items-center justify-center gap-2 text-sm"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Scan Next / Retake</span>
+              </button>
+            ) : (
+              <button
+                onClick={handleLiveCapture}
+                disabled={!cameraReady || scanning}
+                className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
+              >
+                <Camera className="w-4 h-4" />
+                <span>{scanning ? "Matching..." : "Scan Card"}</span>
+              </button>
+            )}
 
             <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
               <Upload className="w-4 h-4" />
@@ -291,19 +349,6 @@ export default function ScannerPage() {
               />
             </label>
           </div>
-
-          {previewUrl && (
-            <button
-              onClick={() => {
-                setPreviewUrl(null);
-                setResult(null);
-                setLastBlob(null);
-              }}
-              className="text-xs underline w-full text-center opacity-75"
-            >
-              Reset viewfinder for next card
-            </button>
-          )}
         </div>
       </div>
 
@@ -311,31 +356,29 @@ export default function ScannerPage() {
       {result && (
         <div className="card-surface p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span
-                className="text-xs font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1"
-                style={{
-                  backgroundColor:
-                    result.aiCreditsUsed === 0
-                      ? "var(--success)"
-                      : "var(--accent)",
-                  color:
-                    result.aiCreditsUsed === 0 ? "#052e16" : "var(--accent-fg)",
-                }}
-              >
-                {result.aiCreditsUsed === 0 ? (
-                  <>
-                    <WifiOff className="w-3.5 h-3.5" />
-                    Local Match (0 AI Credits)
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    AI Vision Assisted
-                  </>
-                )}
-              </span>
-            </div>
+            <span
+              className="text-xs font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1"
+              style={{
+                backgroundColor:
+                  result.aiCreditsUsed === 0
+                    ? "var(--success)"
+                    : "var(--accent)",
+                color:
+                  result.aiCreditsUsed === 0 ? "#052e16" : "var(--accent-fg)",
+              }}
+            >
+              {result.aiCreditsUsed === 0 ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5" />
+                  Local Match (0 AI Credits)
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  AI Vision Assisted
+                </>
+              )}
+            </span>
 
             {lastBlob && result.tier === "local" && (
               <button
@@ -348,6 +391,21 @@ export default function ScannerPage() {
               </button>
             )}
           </div>
+
+          {(result.ocrSummary.name || result.ocrSummary.hp || result.ocrSummary.number) && (
+            <div className="text-[11px] opacity-75">
+              Local OCR read:{" "}
+              <strong>
+                {[
+                  result.ocrSummary.name,
+                  result.ocrSummary.hp ? `HP ${result.ocrSummary.hp}` : null,
+                  result.ocrSummary.number ? `#${result.ocrSummary.number}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </strong>
+            </div>
+          )}
 
           {result.aiNotice && (
             <p className="text-xs" style={{ color: "var(--warning)" }}>
@@ -425,7 +483,7 @@ export default function ScannerPage() {
             <div className="text-center py-4 space-y-2">
               <p className="text-sm font-semibold">No strong local match found</p>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Try steadier lighting inside the card outline, tap &ldquo;Try AI Vision&rdquo;, or search manually below.
+                Make sure visual fingerprints have finished syncing (Settings → Server Admin), fill the dashed frame with the card, or tap &ldquo;Try AI Vision&rdquo;.
               </p>
             </div>
           ) : (
@@ -503,7 +561,10 @@ export default function ScannerPage() {
           <ul className="space-y-1 text-xs">
             {sessionLog.map((entry, idx) => (
               <li key={idx} className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--success)" }} />
+                <Check
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--success)" }}
+                />
                 <span>{entry}</span>
               </li>
             ))}

@@ -6,6 +6,7 @@ import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { sha256Hex } from "@/lib/crypto";
 import { toCardThumbUrl } from "@/lib/media-cache";
 import {
+  autoCropCardBuffer,
   computeVisualFingerprint,
   scoreVisualMatch,
 } from "@/lib/scanner/fingerprint";
@@ -57,6 +58,7 @@ interface CandidateResult {
 async function queryCandidatesFromTextHints(hints: {
   name?: string | null;
   number?: string | null;
+  setTotal?: string | null;
   hp?: number | null;
   setHint?: string | null;
 }): Promise<Map<string, number>> {
@@ -69,9 +71,19 @@ async function queryCandidatesFromTextHints(hints: {
     conditions.push(eq(cards.localId, hints.number));
   }
 
+  const nameTokens = (hints.name ?? "")
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z']/g, ""))
+    .filter((w) => w.length >= 4);
+
   if (hints.name && hints.name.length >= 3) {
     conditions.push(ilike(cards.name, `%${hints.name}%`));
-    conditions.push(sql`similarity(${cards.name}, ${hints.name}) > 0.35`);
+    conditions.push(sql`similarity(${cards.name}, ${hints.name}) > 0.22`);
+    for (const tok of nameTokens.slice(0, 3)) {
+      // Also trim 1 trailing OCR artifact char (e.g. "Rotome" -> "Rotom")
+      const stem = tok.length >= 5 ? tok.slice(0, -1) : tok;
+      conditions.push(ilike(cards.name, `%${stem}%`));
+    }
   }
 
   if (conditions.length === 0) return textScores;
@@ -84,12 +96,13 @@ async function queryCandidatesFromTextHints(hints: {
       hp: cards.hp,
       setId: cards.setId,
       setName: cardSets.name,
+      officialCount: cardSets.officialCount,
       ptcgoCode: cardSets.ptcgoCode,
     })
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(or(...conditions))
-    .limit(40);
+    .limit(80);
 
   for (const row of matched) {
     let score = 0;
@@ -99,14 +112,29 @@ async function queryCandidatesFromTextHints(hints: {
         score += 0.45;
       }
     }
+    if (hints.setTotal && row.officialCount === Number.parseInt(hints.setTotal, 10)) {
+      score += 0.15;
+    }
     if (hints.name) {
       const a = row.name.toLowerCase();
       const b = hints.name.toLowerCase();
-      if (a === b) score += 0.45;
-      else if (a.includes(b) || b.includes(a)) score += 0.3;
+      if (a === b) {
+        score += 0.5;
+      } else if (a.includes(b) || b.includes(a)) {
+        score += 0.38;
+      } else if (nameTokens.length > 0) {
+        let tokenHits = 0;
+        for (const tok of nameTokens) {
+          const stem = (tok.length >= 5 ? tok.slice(0, -1) : tok).toLowerCase();
+          if (a.includes(stem)) tokenHits++;
+        }
+        if (tokenHits > 0) {
+          score += Math.min(0.4, (tokenHits / nameTokens.length) * 0.36);
+        }
+      }
     }
     if (hints.hp && row.hp === hints.hp) {
-      score += 0.1;
+      score += 0.22;
     }
     if (hints.setHint) {
       const sh = hints.setHint.toLowerCase();
@@ -168,11 +196,12 @@ export async function POST(req: NextRequest) {
   const imageHash = sha256Hex(buffer);
 
   // =========================================================================
-  // TIER 1: LOCAL SERVER MATCHING (Visual Fingerprints + Local OCR — 0 credits)
+  // TIER 1: LOCAL SERVER MATCHING (Auto-Crop + Visual Fingerprints + Dual-Polarity Local OCR)
   // =========================================================================
+  const croppedCardBuffer = await autoCropCardBuffer(buffer);
   const [probeFingerprint, localOcr] = await Promise.all([
-    computeVisualFingerprint(buffer),
-    runLocalCardOcr(buffer),
+    computeVisualFingerprint(croppedCardBuffer),
+    runLocalCardOcr(croppedCardBuffer),
   ]);
 
   const visualScores = new Map<string, number>();
@@ -191,7 +220,7 @@ export async function POST(req: NextRequest) {
       artPhash: fp.artPhash,
       colorHistogram: fp.colorHistogram,
     });
-    if (sim >= 0.55) {
+    if (sim >= 0.5) {
       visualScores.set(fp.cardId, sim);
     }
   }
@@ -199,6 +228,7 @@ export async function POST(req: NextRequest) {
   const ocrScores = await queryCandidatesFromTextHints({
     name: localOcr.guessedName,
     number: localOcr.guessedNumber,
+    setTotal: localOcr.guessedSetTotal,
     hp: localOcr.guessedHp,
   });
 
