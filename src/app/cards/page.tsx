@@ -7,6 +7,8 @@ import {
   CheckSquare,
   Heart,
   Layers,
+  Minus,
+  Plus,
   Search,
   Square,
   X,
@@ -47,6 +49,7 @@ export default function CardsExplorerPage() {
   const [typeFilter, setTypeFilter] = useState("");
   const [page, setPage] = useState(1);
   const [showAllMode, setShowAllMode] = useState(false);
+  const [hideOwned, setHideOwned] = useState(false);
   const [sets, setSets] = useState<SetOption[]>([]);
   const [cards, setCards] = useState<ExplorerCard[]>([]);
   const [total, setTotal] = useState(0);
@@ -54,9 +57,9 @@ export default function CardsExplorerPage() {
   const [loading, setLoading] = useState(true);
   const [selectedCard, setSelectedCard] = useState<ExplorerCard | null>(null);
 
-  // Mass-select mode for rapid binder / set logging
+  // Mass-select mode for rapid binder / set logging (with per-card quantities)
   const [massMode, setMassMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedQty, setSelectedQty] = useState<Record<string, number>>({});
   const [bulkVariant, setBulkVariant] = useState<
     "normal" | "reverse" | "holo" | "promo" | "firstEdition" | "stamped"
   >("normal");
@@ -102,6 +105,7 @@ export default function CardsExplorerPage() {
       if (supertype) params.set("supertype", supertype);
       if (typeFilter) params.set("type", typeFilter);
       if (showAllMode && !setId) params.set("showAll", "true");
+      if (hideOwned) params.set("hideOwned", "true");
 
       const res = await fetch(`/api/cards?${params.toString()}`);
       if (!res.ok) return;
@@ -112,7 +116,7 @@ export default function CardsExplorerPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, query, setId, supertype, typeFilter, showAllMode]);
+  }, [page, query, setId, supertype, typeFilter, showAllMode, hideOwned]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -126,45 +130,74 @@ export default function CardsExplorerPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  const selectedEntries = Object.entries(selectedQty);
+  const selectedCount = selectedEntries.length;
+  const totalSelectedCopies = selectedEntries.reduce(
+    (sum, [, qty]) => sum + qty,
+    0
+  );
+
   const toggleSelect = (cardId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(cardId)) next.delete(cardId);
-      else next.add(cardId);
+    setSelectedQty((prev) => {
+      const next = { ...prev };
+      if (next[cardId]) delete next[cardId];
+      else next[cardId] = bulkQty;
+      return next;
+    });
+  };
+
+  const adjustSelectedQty = (cardId: string, delta: number) => {
+    setSelectedQty((prev) => {
+      const curr = prev[cardId] ?? 0;
+      const updated = curr + delta;
+      const next = { ...prev };
+      if (updated <= 0) {
+        delete next[cardId];
+      } else {
+        next[cardId] = Math.min(99, updated);
+      }
       return next;
     });
   };
 
   const selectAllShown = () => {
-    setSelectedIds(new Set(cards.map((c) => c.id)));
+    setSelectedQty((prev) => {
+      const next = { ...prev };
+      for (const c of cards) {
+        if (!next[c.id]) next[c.id] = bulkQty;
+      }
+      return next;
+    });
   };
 
   const selectUnownedShown = () => {
-    setSelectedIds(
-      new Set(
-        cards
-          .filter((c) => (c.ownedUngraded ?? 0) === 0 && (c.ownedGraded ?? 0) === 0)
-          .map((c) => c.id)
-      )
-    );
+    setSelectedQty((prev) => {
+      const next = { ...prev };
+      for (const c of cards) {
+        if ((c.ownedUngraded ?? 0) === 0 && (c.ownedGraded ?? 0) === 0) {
+          if (!next[c.id]) next[c.id] = bulkQty;
+        }
+      }
+      return next;
+    });
   };
 
   const clearSelection = () => {
-    setSelectedIds(new Set());
+    setSelectedQty({});
   };
 
   const markSelectedOwned = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedCount === 0) return;
     setBulkSaving(true);
     try {
-      const items = Array.from(selectedIds).map((cardId) => ({
+      const items = selectedEntries.map(([cardId, quantity]) => ({
         cardId,
         variant: bulkVariant,
         condition: bulkCondition,
         isGraded: false,
         excludeFromDecks: bulkExcludeDecks,
         customCollectionId: bulkCustomColId || null,
-        quantity: bulkQty,
+        quantity,
       }));
       const res = await fetch("/api/collection/bulk", {
         method: "POST",
@@ -178,9 +211,9 @@ export default function CardsExplorerPage() {
       const data = await res.json();
       if (res.ok) {
         showToast(
-          `Marked ${data.imported} card${data.imported === 1 ? "" : "s"} (${bulkQty}× ${bulkVariant}) as owned!`
+          `Marked ${data.imported} card${data.imported === 1 ? "" : "s"} (${totalSelectedCopies} total ${bulkVariant} ${totalSelectedCopies === 1 ? "copy" : "copies"}) as owned!`
         );
-        setSelectedIds(new Set());
+        setSelectedQty({});
         await loadCards();
       } else {
         showToast(data.error ?? "Failed to mark cards as owned");
@@ -191,18 +224,18 @@ export default function CardsExplorerPage() {
   };
 
   const addSelectedToWishlist = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedCount === 0) return;
     setBulkSaving(true);
     try {
-      const ids = Array.from(selectedIds).slice(0, 60);
+      const picked = selectedEntries.slice(0, 60);
       const res = await fetch("/api/wishlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: ids.map((cardId) => ({
+          items: picked.map(([cardId, desiredQuantity]) => ({
             cardId,
             desiredVariant: bulkVariant,
-            desiredQuantity: bulkQty,
+            desiredQuantity,
             priority: "normal",
           })),
         }),
@@ -212,8 +245,8 @@ export default function CardsExplorerPage() {
         return;
       }
       if (res.ok) {
-        showToast(`Added ${ids.length} cards to your Wishlist!`);
-        setSelectedIds(new Set());
+        showToast(`Added ${picked.length} cards to your Wishlist!`);
+        setSelectedQty({});
         await loadCards();
       }
     } finally {
@@ -241,7 +274,7 @@ export default function CardsExplorerPage() {
         <button
           onClick={() => {
             setMassMode((m) => {
-              if (m) setSelectedIds(new Set());
+              if (m) setSelectedQty({});
               return !m;
             });
           }}
@@ -268,7 +301,7 @@ export default function CardsExplorerPage() {
       {/* Filters */}
       <div className="card-surface p-3.5 space-y-3">
         <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
           <input
             type="search"
             value={query}
@@ -287,7 +320,7 @@ export default function CardsExplorerPage() {
             onChange={(e) => {
               setSetId(e.target.value);
               setPage(1);
-              setSelectedIds(new Set());
+              setSelectedQty({});
             }}
             className="input-field text-sm"
           >
@@ -343,6 +376,19 @@ export default function CardsExplorerPage() {
                   : `${total.toLocaleString()} cards matched · Page ${page} of ${totalPages}`}
             </span>
 
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+              <input
+                type="checkbox"
+                checked={hideOwned}
+                onChange={(e) => {
+                  setHideOwned(e.target.checked);
+                  setPage(1);
+                }}
+                className="w-3.5 h-3.5"
+              />
+              <span>Hide Owned Cards</span>
+            </label>
+
             {!isSetSelected && (
               <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
                 <input
@@ -375,13 +421,13 @@ export default function CardsExplorerPage() {
               >
                 Select Unowned
               </button>
-              {selectedIds.size > 0 && (
+              {selectedCount > 0 && (
                 <button
                   onClick={clearSelection}
                   className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
                   style={{ color: "var(--danger)" }}
                 >
-                  Clear ({selectedIds.size})
+                  Clear ({selectedCount})
                 </button>
               )}
             </div>
@@ -409,15 +455,25 @@ export default function CardsExplorerPage() {
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {cards.map((card) => {
-            const isPicked = selectedIds.has(card.id);
+            const pickedQty = selectedQty[card.id] ?? 0;
+            const isPicked = pickedQty > 0;
             return (
-              <button
+              <div
                 key={card.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   if (massMode) toggleSelect(card.id);
                   else setSelectedCard(card);
                 }}
-                className="card-surface card-interactive p-2 text-left flex flex-col gap-2 relative"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    if (massMode) toggleSelect(card.id);
+                    else setSelectedCard(card);
+                  }
+                }}
+                className="card-surface card-interactive p-2 text-left flex flex-col gap-2 relative cursor-pointer select-none"
                 style={
                   isPicked
                     ? {
@@ -446,10 +502,10 @@ export default function CardsExplorerPage() {
                     }`}
                   />
 
-                  {/* Mass Select Checkbox Overlay */}
+                  {/* Mass Select Checkbox / Quantity Pill Overlay */}
                   {massMode && (
                     <span
-                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-lg flex items-center justify-center shadow-md border"
+                      className="absolute top-1.5 right-1.5 min-w-7 h-7 px-1.5 rounded-lg flex items-center justify-center shadow-md border text-xs font-extrabold"
                       style={{
                         backgroundColor: isPicked
                           ? "var(--accent)"
@@ -459,7 +515,11 @@ export default function CardsExplorerPage() {
                       }}
                     >
                       {isPicked ? (
-                        <Check className="w-4 h-4 stroke-[3]" />
+                        pickedQty > 1 ? (
+                          `×${pickedQty}`
+                        ) : (
+                          <Check className="w-4 h-4 stroke-[3]" />
+                        )
                       ) : (
                         <Square className="w-4 h-4 opacity-80" />
                       )}
@@ -526,7 +586,50 @@ export default function CardsExplorerPage() {
                       )}
                   </div>
                 </div>
-              </button>
+
+                {/* Per-Card Quantity Stepper when selected in Mass Select mode */}
+                {massMode && isPicked && (
+                  <div
+                    className="flex items-center justify-between gap-1 pt-1 border-t"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        adjustSelectedQty(card.id, -1);
+                      }}
+                      className="w-8 h-8 rounded-lg border flex items-center justify-center active:scale-95"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                      aria-label={`Decrease quantity for ${card.name}`}
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span
+                      className="text-xs font-extrabold px-1"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Add {pickedQty}×
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        adjustSelectedQty(card.id, 1);
+                      }}
+                      className="w-8 h-8 rounded-lg border flex items-center justify-center active:scale-95"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                        borderColor: "var(--accent)",
+                      }}
+                      aria-label={`Increase quantity for ${card.name}`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -556,7 +659,7 @@ export default function CardsExplorerPage() {
       )}
 
       {/* Floating Mass Action Bar (Mobile & Desktop friendly) */}
-      {massMode && selectedIds.size > 0 && (
+      {massMode && selectedCount > 0 && (
         <div className="fixed bottom-20 md:bottom-5 left-3 right-3 md:left-72 md:right-8 z-40">
           <div
             className="max-w-4xl mx-auto rounded-2xl border shadow-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5"
@@ -573,7 +676,10 @@ export default function CardsExplorerPage() {
                   color: "var(--accent)",
                 }}
               >
-                {selectedIds.size} selected
+                {selectedCount} {selectedCount === 1 ? "card" : "cards"}
+                {totalSelectedCopies !== selectedCount
+                  ? ` (${totalSelectedCopies} copies)`
+                  : ""}
               </span>
 
               <select
@@ -629,8 +735,8 @@ export default function CardsExplorerPage() {
                 }
                 className="w-14 rounded-lg border px-2 py-1.5 text-xs text-center"
                 style={{ backgroundColor: "var(--surface-2)" }}
-                title="Quantity per selected card"
-                aria-label="Bulk quantity"
+                title="Default quantity for newly selected cards"
+                aria-label="Default bulk quantity"
               />
 
               {customCollections.length > 0 && (
@@ -669,7 +775,11 @@ export default function CardsExplorerPage() {
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>
-                  {bulkSaving ? "Saving..." : `Mark ${selectedIds.size} Owned`}
+                  {bulkSaving
+                    ? "Saving..."
+                    : totalSelectedCopies !== selectedCount
+                      ? `Mark ${totalSelectedCopies} Copies Owned`
+                      : `Mark ${selectedCount} Owned`}
                 </span>
               </button>
 

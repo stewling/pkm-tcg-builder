@@ -79,6 +79,37 @@ export function CardDetailModal({
   const [artOverrideUrl, setArtOverrideUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    // Lock background page scroll (including iOS Safari & Android Chrome) while modal is open
+    const scrollY = window.scrollY;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyWidth = document.body.style.width;
+
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = "100%";
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
     fetch("/api/custom-collections")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.collections && setCustomCollections(d.collections))
@@ -201,11 +232,11 @@ export function CardDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 p-0 md:p-4"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 p-0 md:p-4 overscroll-none"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl md:rounded-2xl border p-5 space-y-5"
+        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border p-5 space-y-5"
         style={{ backgroundColor: "var(--surface)" }}
         onClick={(e) => e.stopPropagation()}
       >

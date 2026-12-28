@@ -20,6 +20,7 @@ export async function GET(req: NextRequest) {
   const supertype = (sp.get("supertype") ?? "").trim();
   const typeFilter = (sp.get("type") ?? "").trim();
   const regulationMark = (sp.get("regulationMark") ?? "").trim();
+  const hideOwned = sp.get("hideOwned") === "true";
   const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
   const showAll = sp.get("showAll") === "true" || Boolean(setId);
   const requestedLimit = Number.parseInt(sp.get("limit") ?? "24", 10) || 24;
@@ -45,6 +46,11 @@ export async function GET(req: NextRequest) {
   }
   if (regulationMark) {
     conditions.push(eq(cards.regulationMark, regulationMark.toUpperCase()));
+  }
+  if (hideOwned && user) {
+    conditions.push(
+      sql`NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = ${user.id} AND ci.card_id = ${cards.id} AND ci.quantity > 0)`
+    );
   }
 
   // Smart shorthand lookup: e.g. "SVI 125", "sv03 125", "125/197", or name/text search

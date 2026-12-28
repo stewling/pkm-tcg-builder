@@ -44,6 +44,7 @@ interface AdminUsageData {
     totalCards: number;
     illustratedCards: number;
     fingerprints: number;
+    pricedCards?: number;
   };
   monthly: { calls: number; totalTokens: number; budgetTokens: number };
   todayByUser: Array<{
@@ -613,7 +614,7 @@ export default function SettingsPage() {
                 </div>
 
                 {adminUsage.catalog && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                     <div
                       className="p-3 rounded-xl"
                       style={{ backgroundColor: "var(--surface-2)" }}
@@ -635,10 +636,10 @@ export default function SettingsPage() {
                       </div>
                     </div>
                     <div
-                      className="p-3 rounded-xl col-span-2 sm:col-span-1"
+                      className="p-3 rounded-xl"
                       style={{ backgroundColor: "var(--surface-2)" }}
                     >
-                      <div className="opacity-70">Visual Fingerprints Indexed</div>
+                      <div className="opacity-70">Visual Fingerprints</div>
                       <div
                         className="font-bold text-sm mt-0.5"
                         style={{ color: "var(--accent)" }}
@@ -656,6 +657,19 @@ export default function SettingsPage() {
                             )
                           : 0}
                         %)
+                      </div>
+                    </div>
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">GBP Prices Cached</div>
+                      <div
+                        className="font-bold text-sm mt-0.5"
+                        style={{ color: "var(--success)" }}
+                      >
+                        {(adminUsage.catalog.pricedCards ?? 0).toLocaleString()} /{" "}
+                        {adminUsage.catalog.totalCards.toLocaleString()}
                       </div>
                     </div>
                   </div>

@@ -751,7 +751,7 @@ export default function DeckDetailPage({
 
           {/* Quick Add Card Search */}
           <div className="relative sm:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
             <input
               type="search"
               value={searchQ}

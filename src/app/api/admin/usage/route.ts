@@ -53,6 +53,7 @@ export async function GET() {
       totalCards: sql<number>`(SELECT count(*)::int FROM cards)`,
       illustratedCards: sql<number>`(SELECT count(*)::int FROM cards WHERE image_small <> '')`,
       fingerprints: sql<number>`(SELECT count(*)::int FROM card_fingerprints)`,
+      pricedCards: sql<number>`(SELECT count(*)::int FROM cards WHERE pricing IS NOT NULL)`,
     })
     .from(cards)
     .limit(1);
@@ -65,6 +66,7 @@ export async function GET() {
       totalCards: catalogCounts?.totalCards ?? 0,
       illustratedCards: catalogCounts?.illustratedCards ?? 0,
       fingerprints: catalogCounts?.fingerprints ?? 0,
+      pricedCards: catalogCounts?.pricedCards ?? 0,
     },
     monthly: {
       calls: monthlyTotals?.calls ?? 0,

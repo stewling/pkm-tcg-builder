@@ -1218,7 +1218,7 @@ export default function CollectionPage() {
           <div className="card-surface p-3.5 space-y-2.5">
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60" />
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
                 <input
                   type="search"
                   value={q}

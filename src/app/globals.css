@@ -213,80 +213,82 @@ body {
   -webkit-backdrop-filter: blur(14px);
 }
 
-/* Reusable semantic utility classes */
-.card-surface {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.18);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
-}
+/* Reusable semantic component classes (layered so Tailwind utilities like pl-10, w-20, px-3 override cleanly) */
+@layer components {
+  .card-surface {
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.18);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  }
 
-.card-interactive:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  box-shadow: 0 10px 24px -10px var(--accent-glow);
-  transform: translateY(-2px);
-}
+  .card-interactive:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    box-shadow: 0 10px 24px -10px var(--accent-glow);
+    transform: translateY(-2px);
+  }
 
-.btn-primary {
-  background: var(--btn-gradient, var(--accent));
-  color: var(--accent-fg);
-  font-weight: 600;
-  border-radius: 0.75rem;
-  min-height: 44px;
-  padding: 0.5rem 1rem;
-  box-shadow: 0 4px 14px -4px var(--accent-glow);
-  transition: opacity 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
-}
+  .btn-primary {
+    background: var(--btn-gradient, var(--accent));
+    color: var(--accent-fg);
+    font-weight: 600;
+    border-radius: 0.75rem;
+    min-height: 44px;
+    padding: 0.5rem 1rem;
+    box-shadow: 0 4px 14px -4px var(--accent-glow);
+    transition: opacity 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+  }
 
-.btn-primary:hover {
-  opacity: 0.94;
-  box-shadow: 0 6px 18px -4px var(--accent-glow);
-}
+  .btn-primary:hover {
+    opacity: 0.94;
+    box-shadow: 0 6px 18px -4px var(--accent-glow);
+  }
 
-.btn-primary:active {
-  transform: scale(0.98);
-}
+  .btn-primary:active {
+    transform: scale(0.98);
+  }
 
-.btn-secondary {
-  background-color: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  font-weight: 500;
-  border-radius: 0.75rem;
-  min-height: 44px;
-  padding: 0.5rem 1rem;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
-}
+  .btn-secondary {
+    background-color: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-weight: 500;
+    border-radius: 0.75rem;
+    min-height: 44px;
+    padding: 0.5rem 1rem;
+    transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+  }
 
-.btn-secondary:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-}
+  .btn-secondary:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  }
 
-.btn-secondary:active {
-  transform: scale(0.98);
-}
+  .btn-secondary:active {
+    transform: scale(0.98);
+  }
 
-.input-field {
-  background-color: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  min-height: 44px;
-  padding: 0.5rem 0.875rem;
-  width: 100%;
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
+  .input-field {
+    background-color: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    min-height: 44px;
+    padding: 0.5rem 0.875rem;
+    width: 100%;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
 
-.input-field:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
+  .input-field:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
 
-.progress-glow {
-  background: var(--btn-gradient, var(--accent));
-  box-shadow: 0 0 12px var(--accent-glow);
+  .progress-glow {
+    background: var(--btn-gradient, var(--accent));
+    box-shadow: 0 0 12px var(--accent-glow);
+  }
 }
 
 /* ==========================================================================
