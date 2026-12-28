@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems, deckCards, decks, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toMediaUrl } from "@/lib/media-cache";
+import { toCardThumbUrl } from "@/lib/media-cache";
 import { isBasicEnergy } from "@/lib/role-tagger";
 
 export const dynamic = "force-dynamic";
@@ -89,7 +89,12 @@ export async function GET(
         : null;
       return {
         ...c,
-        thumbUrl: toMediaUrl(c.localThumbPath, c.imageSmall),
+        thumbUrl: toCardThumbUrl({
+          setId: c.setId,
+          cardId: c.cardId,
+          localThumbPath: c.localThumbPath,
+          imageSmall: c.imageSmall,
+        }),
         viewerOwnedQty: ownedQty,
       };
     }),

@@ -4,7 +4,7 @@ import { and, desc, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems, wishlistItems } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
-import { toMediaUrl } from "@/lib/media-cache";
+import { toCardThumbUrl } from "@/lib/media-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -114,7 +114,12 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     items: rows.map((r) => ({
       ...r,
-      thumbUrl: toMediaUrl(r.localThumbPath, r.imageSmall),
+      thumbUrl: toCardThumbUrl({
+        setId: r.setId,
+        cardId: r.cardId,
+        localThumbPath: r.localThumbPath,
+        imageSmall: r.imageSmall,
+      }),
     })),
     summary: {
       totalCards,

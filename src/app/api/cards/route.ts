@@ -3,7 +3,11 @@ import { and, desc, eq, ilike, inArray, or, sql, asc } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems, wishlistItems } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toMediaUrl } from "@/lib/media-cache";
+import {
+  getCardHighResRelativePath,
+  toCardThumbUrl,
+  toMediaUrl,
+} from "@/lib/media-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -175,11 +179,17 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     cards: rows.map((r) => ({
       ...r,
-      thumbUrl: toMediaUrl(r.localThumbPath, r.imageSmall),
-      highResUrl: toMediaUrl(
-        r.localHighResPath || `cards/${r.setId}/${r.id}_lg.webp`,
-        r.imageLarge || r.imageSmall
-      ),
+      thumbUrl: toCardThumbUrl({
+        setId: r.setId,
+        cardId: r.id,
+        localThumbPath: r.localThumbPath,
+        imageSmall: r.imageSmall,
+      }),
+      highResUrl: r.imageLarge || r.imageSmall
+        ? toMediaUrl(
+            r.localHighResPath || getCardHighResRelativePath(r.setId, r.id)
+          )
+        : "/card-placeholder.svg",
       ownedUngraded: ownedMap.get(r.id)?.ungraded ?? 0,
       ownedGraded: ownedMap.get(r.id)?.graded ?? 0,
       inWishlist: wishSet.has(r.id),

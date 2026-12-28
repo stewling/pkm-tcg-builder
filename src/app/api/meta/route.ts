@@ -9,7 +9,7 @@ import {
   metaDecks,
 } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toMediaUrl } from "@/lib/media-cache";
+import { toCardThumbUrl } from "@/lib/media-cache";
 import { isBasicEnergy } from "@/lib/role-tagger";
 
 export const dynamic = "force-dynamic";
@@ -121,7 +121,15 @@ export async function GET() {
         ownedQty,
         missingQty,
         gradedOnlyHint: missingQty > 0 && gradedNames.has(key),
-        thumbUrl: toMediaUrl(r.localThumbPath, r.imageSmall),
+        thumbUrl:
+          r.cardId && r.setId
+            ? toCardThumbUrl({
+                setId: r.setId,
+                cardId: r.cardId,
+                localThumbPath: r.localThumbPath,
+                imageSmall: r.imageSmall,
+              })
+            : "/card-placeholder.svg",
       };
     });
 

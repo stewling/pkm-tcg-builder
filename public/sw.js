@@ -1,5 +1,5 @@
-const STATIC_CACHE = "pkm-tcg-builder-static-v1";
-const MEDIA_CACHE = "pkm-tcg-builder-media-v1";
+const STATIC_CACHE = "pkm-tcg-builder-static-v2";
+const MEDIA_CACHE = "pkm-tcg-builder-media-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,14 +33,21 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Cache-first for locally cached card artwork & set icons served by our server
+  // Cache-first ONLY for real raster card artwork served from /api/media/
+  // NEVER cache SVG placeholders or redirects!
   if (url.pathname.startsWith("/api/media/")) {
     event.respondWith(
       caches.open(MEDIA_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok) {
+        const contentType = response.headers.get("content-type") || "";
+        if (
+          response.ok &&
+          (contentType.startsWith("image/webp") ||
+            contentType.startsWith("image/jpeg") ||
+            contentType.startsWith("image/png"))
+        ) {
           cache.put(request, response.clone());
         }
         return response;
@@ -58,7 +65,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && (url.pathname.startsWith("/_next/static/") || url.pathname.endsWith(".svg"))) {
+        if (
+          response.ok &&
+          (url.pathname.startsWith("/_next/static/") ||
+            url.pathname.endsWith(".svg"))
+        ) {
           const clone = response.clone();
           caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone));
         }

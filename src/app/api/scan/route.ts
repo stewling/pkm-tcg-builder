@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { cardFingerprints, cards, cardSets, scanCache } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { sha256Hex } from "@/lib/crypto";
-import { toMediaUrl } from "@/lib/media-cache";
+import { toCardThumbUrl } from "@/lib/media-cache";
 import {
   computeVisualFingerprint,
   scoreVisualMatch,
@@ -363,7 +363,12 @@ export async function POST(req: NextRequest) {
           setId: row.setId,
           setName: row.setName,
           rarity: row.rarity ?? "",
-          thumbUrl: toMediaUrl(row.localThumbPath, row.imageSmall),
+          thumbUrl: toCardThumbUrl({
+            setId: row.setId,
+            cardId: row.id,
+            localThumbPath: row.localThumbPath,
+            imageSmall: row.imageSmall,
+          }),
           confidence: Math.round(meta.score * 100),
           matchReason: meta.reason,
         };

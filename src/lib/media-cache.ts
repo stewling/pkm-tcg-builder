@@ -4,11 +4,15 @@ import sharp from "sharp";
 import { env } from "./env";
 
 const ALLOWED_TOP_DIRS = new Set(["cards", "sets"]);
+let loggedWriteWarning = false;
 
 /**
- * Safely resolves a relative media cache path inside MEDIA_CACHE_DIR, preventing directory traversal.
+ * Safely resolves a relative media cache path inside a base directory, preventing directory traversal.
  */
-export function resolveSafeMediaPath(relativeSegments: string[]): string | null {
+export function resolveSafeMediaPath(
+  relativeSegments: string[],
+  baseOverride?: string
+): string | null {
   if (relativeSegments.length < 2) return null;
   if (!ALLOWED_TOP_DIRS.has(relativeSegments[0])) return null;
 
@@ -18,7 +22,7 @@ export function resolveSafeMediaPath(relativeSegments: string[]): string | null 
     }
   }
 
-  const baseDir = path.resolve(env.mediaCacheDir);
+  const baseDir = path.resolve(baseOverride ?? env.mediaCacheDir);
   const target = path.resolve(baseDir, ...relativeSegments);
   if (!target.startsWith(baseDir + path.sep)) return null;
   return target;
@@ -43,12 +47,34 @@ export function getSetAssetRelativePath(
   return `sets/${sanitizeSegment(setId)}_${kind}.webp`;
 }
 
-export function toMediaUrl(relativePath: string | null | undefined, fallbackUrl?: string | null): string {
+export function toMediaUrl(
+  relativePath: string | null | undefined,
+  fallbackUrl?: string | null
+): string {
   if (relativePath && relativePath.trim()) {
     return `/api/media/${relativePath.replace(/^\/+/, "")}`;
   }
   if (fallbackUrl && fallbackUrl.trim()) {
     return fallbackUrl;
+  }
+  return "/card-placeholder.svg";
+}
+
+/**
+ * Always routes illustrated cards through our same-origin `/api/media/...` caching endpoint
+ * so artwork works cleanly through every reverse proxy & strict CSP policy.
+ */
+export function toCardThumbUrl(params: {
+  setId: string;
+  cardId: string;
+  localThumbPath?: string | null;
+  imageSmall?: string | null;
+}): string {
+  if (params.localThumbPath && params.localThumbPath.trim()) {
+    return `/api/media/${params.localThumbPath.replace(/^\/+/, "")}`;
+  }
+  if (params.imageSmall && params.imageSmall.trim()) {
+    return `/api/media/${getCardThumbRelativePath(params.setId, params.cardId)}`;
   }
   return "/card-placeholder.svg";
 }
@@ -63,8 +89,9 @@ export async function fileExists(filePath: string): Promise<boolean> {
 }
 
 /**
- * Downloads a remote image URL and caches an optimized WebP version locally.
- * Returns the raw downloaded buffer as well (so fingerprint generation avoids fetching twice).
+ * Downloads a remote image URL, converts it to WebP via sharp, and caches it locally.
+ * Even if disk caching fails (e.g. host volume permission mismatch), STILL returns the
+ * WebP buffer so visual fingerprinting and `/api/media/...` serving never break!
  */
 export async function downloadAndCacheImage(
   remoteUrl: string,
@@ -73,17 +100,22 @@ export async function downloadAndCacheImage(
 ): Promise<{ saved: boolean; buffer: Buffer | null; fullPath: string | null }> {
   const segments = relativePath.split("/").filter(Boolean);
   const fullPath = resolveSafeMediaPath(segments);
-  if (!fullPath) return { saved: false, buffer: null, fullPath: null };
+  const fallbackTmpPath = resolveSafeMediaPath(segments, "/tmp/pkm-media-cache");
 
-  // Reuse existing cached file if already present on disk
-  if (await fileExists(fullPath)) {
+  // Reuse existing cached file if already present on primary volume or tmp fallback
+  if (fullPath && (await fileExists(fullPath))) {
     const existing = await fs.readFile(/*turbopackIgnore: true*/ fullPath);
     return { saved: true, buffer: existing, fullPath };
   }
+  if (fallbackTmpPath && (await fileExists(fallbackTmpPath))) {
+    const existing = await fs.readFile(/*turbopackIgnore: true*/ fallbackTmpPath);
+    return { saved: true, buffer: existing, fullPath: fallbackTmpPath };
+  }
 
+  let webpBuffer: Buffer | null = null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12_000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     const res = await fetch(remoteUrl, {
       signal: controller.signal,
       headers: { "User-Agent": "PKM-TCG-Builder/1.0" },
@@ -96,16 +128,44 @@ export async function downloadAndCacheImage(
 
     let pipeline = sharp(rawBuffer);
     if (options.width) {
-      pipeline = pipeline.resize({ width: options.width, withoutEnlargement: true });
+      pipeline = pipeline.resize({
+        width: options.width,
+        withoutEnlargement: true,
+      });
     }
-    const webpBuffer = await pipeline
+    webpBuffer = await pipeline
       .webp({ quality: options.quality ?? 82 })
       .toBuffer();
-
-    await fs.mkdir(path.dirname(fullPath), { recursive: true });
-    await fs.writeFile(fullPath, webpBuffer);
-    return { saved: true, buffer: webpBuffer, fullPath };
-  } catch {
+  } catch (err) {
+    console.warn(`[media-cache] Fetch/convert failed for ${remoteUrl}:`, String(err));
     return { saved: false, buffer: null, fullPath };
   }
+
+  // Persist to primary MEDIA_CACHE_DIR, falling back to /tmp/pkm-media-cache if volume permissions block uid 1001
+  if (fullPath) {
+    try {
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.writeFile(fullPath, webpBuffer);
+      return { saved: true, buffer: webpBuffer, fullPath };
+    } catch (err) {
+      if (!loggedWriteWarning) {
+        loggedWriteWarning = true;
+        console.error(
+          `[media-cache] Cannot write to ${env.mediaCacheDir} (${String(err)}). Ensure volume is writable by uid 1001 (pkm). Falling back to /tmp/pkm-media-cache while keeping fingerprints & image serving active.`
+        );
+      }
+    }
+  }
+
+  if (fallbackTmpPath) {
+    try {
+      await fs.mkdir(path.dirname(fallbackTmpPath), { recursive: true });
+      await fs.writeFile(fallbackTmpPath, webpBuffer);
+      return { saved: true, buffer: webpBuffer, fullPath: fallbackTmpPath };
+    } catch {
+      // Still return webpBuffer in memory!
+    }
+  }
+
+  return { saved: false, buffer: webpBuffer, fullPath: null };
 }

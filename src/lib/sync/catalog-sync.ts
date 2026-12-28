@@ -186,6 +186,11 @@ export async function syncUkCatalog(options?: {
     );
     if (!detail) continue;
 
+    // Skip digital-only Pokemon TCG Pocket mobile sets (not physical UK paper TCG sets)
+    if (detail.serie?.id === "tcgp") {
+      continue;
+    }
+
     const logoRemote = detail.logo ? `${detail.logo}.webp` : "";
     const symbolRemote = detail.symbol ? `${detail.symbol}.webp` : "";
 
@@ -287,16 +292,17 @@ export async function syncUkCatalog(options?: {
       const imageSmall = cardDetail.image ? `${cardDetail.image}/low.webp` : "";
       const imageLarge = cardDetail.image ? `${cardDetail.image}/high.webp` : "";
 
+      // Always download thumbnail & compute visual fingerprint when artwork URL exists
       let localThumbPath = "";
       let thumbBuffer: Buffer | null = null;
-      if (imageSmall && env.cacheCardImages) {
+      if (imageSmall) {
         const rel = getCardThumbRelativePath(detail.id, cardDetail.id);
         let dl = await downloadAndCacheImage(imageSmall, rel, {
           width: 252,
           quality: 80,
         });
         // Some older TCGdex sets only serve .png rather than .webp
-        if (!dl.saved && cardDetail.image) {
+        if (!dl.buffer && cardDetail.image) {
           dl = await downloadAndCacheImage(`${cardDetail.image}/low.png`, rel, {
             width: 252,
             quality: 80,
@@ -304,6 +310,8 @@ export async function syncUkCatalog(options?: {
         }
         if (dl.saved) {
           localThumbPath = rel;
+        }
+        if (dl.buffer) {
           thumbBuffer = dl.buffer;
         }
       }
@@ -408,8 +416,8 @@ export async function syncUkCatalog(options?: {
     }
   }
 
-  // Backfill any cards that don't yet have visual fingerprints or cached thumbnails
-  const backfillLimit = options?.maxFingerprintsPerRun ?? 1500;
+  // Backfill visual fingerprints & local cached thumbnails for existing cards (newest UK sets first!)
+  const backfillLimit = options?.maxFingerprintsPerRun ?? 5000;
   const missingFp = await db
     .select({
       id: cards.id,
@@ -418,17 +426,36 @@ export async function syncUkCatalog(options?: {
       localThumbPath: cards.localThumbPath,
     })
     .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
     .where(sql`${cardFingerprints.cardId} IS NULL AND ${cards.imageSmall} <> ''`)
+    .orderBy(sql`${cardSets.releaseDate} DESC`)
     .limit(backfillLimit);
 
-  await runWithConcurrency(missingFp, 6, async (row) => {
+  if (missingFp.length > 0) {
+    console.log(
+      `[sync:fingerprints] Backfilling visual fingerprints & local thumbnails for ${missingFp.length} cards...`
+    );
+  }
+
+  let fpDone = 0;
+  await runWithConcurrency(missingFp, 8, async (row) => {
     if (!row.imageSmall) return;
     const rel = row.localThumbPath || getCardThumbRelativePath(row.setId, row.id);
-    const dl = await downloadAndCacheImage(row.imageSmall, rel, {
+    let dl = await downloadAndCacheImage(row.imageSmall, rel, {
       width: 252,
       quality: 80,
     });
+    if (!dl.buffer && row.imageSmall.endsWith(".webp")) {
+      dl = await downloadAndCacheImage(
+        row.imageSmall.replace(/\.webp$/, ".png"),
+        rel,
+        {
+          width: 252,
+          quality: 80,
+        }
+      );
+    }
     if (!dl.buffer) return;
     if (dl.saved && !row.localThumbPath) {
       await db
@@ -449,6 +476,12 @@ export async function syncUkCatalog(options?: {
         })
         .onConflictDoNothing();
       stats.fingerprintsIndexed += 1;
+      fpDone += 1;
+      if (fpDone % 250 === 0) {
+        console.log(
+          `[sync:fingerprints] Indexed ${fpDone}/${missingFp.length} visual fingerprints...`
+        );
+      }
     } catch {
       // Ignore individual malformed artwork
     }

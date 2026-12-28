@@ -3,13 +3,13 @@ import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { cards } from "@/db/schema";
+import { cardFingerprints, cards } from "@/db/schema";
 import {
   downloadAndCacheImage,
   fileExists,
   resolveSafeMediaPath,
 } from "@/lib/media-cache";
-import { env } from "@/lib/env";
+import { computeVisualFingerprint } from "@/lib/scanner/fingerprint";
 
 export const dynamic = "force-dynamic";
 
@@ -21,9 +21,32 @@ const MIME_BY_EXT: Record<string, string> = {
   ".svg": "image/svg+xml",
 };
 
+async function servePlaceholder(): Promise<NextResponse> {
+  const placeholderPath = path.join(
+    process.cwd(),
+    "public",
+    "card-placeholder.svg"
+  );
+  try {
+    const svg = await fs.readFile(/*turbopackIgnore: true*/ placeholderPath);
+    return new NextResponse(new Uint8Array(svg), {
+      status: 200,
+      headers: {
+        "Content-Type": "image/svg+xml",
+        // Never cache placeholders permanently in browser or Service Worker!
+        "Cache-Control": "no-store, max-age=0",
+      },
+    });
+  } catch {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+}
+
 /**
- * Serves locally cached card artwork and set logos/symbols directly from the server's volume.
- * If a high-res card image (`*_lg.webp`) hasn't been cached yet, caches it locally on first view.
+ * Serves locally cached card artwork and set logos/symbols from same-origin `/api/media/...`
+ * so images load cleanly behind any reverse proxy & CSP policy.
+ * On first view of an uncached card, downloads, caches locally, computes its visual fingerprint,
+ * and serves the WebP bytes immediately.
  */
 export async function GET(
   _req: NextRequest,
@@ -31,12 +54,33 @@ export async function GET(
 ) {
   const { path: segments } = await context.params;
   const safePath = resolveSafeMediaPath(segments);
+  const fallbackTmpPath = resolveSafeMediaPath(segments, "/tmp/pkm-media-cache");
+
   if (!safePath) {
     return NextResponse.json({ error: "Invalid media path" }, { status: 400 });
   }
 
-  // On-demand local cache for high-res card images on first request
-  if (!(await fileExists(safePath)) && env.cacheCardImages && segments[0] === "cards") {
+  // 1) Serve from primary persistent volume or /tmp fallback if already cached
+  const existingPath = (await fileExists(safePath))
+    ? safePath
+    : fallbackTmpPath && (await fileExists(fallbackTmpPath))
+      ? fallbackTmpPath
+      : null;
+
+  if (existingPath) {
+    const data = await fs.readFile(/*turbopackIgnore: true*/ existingPath);
+    const ext = path.extname(existingPath).toLowerCase();
+    return new NextResponse(new Uint8Array(data), {
+      status: 200,
+      headers: {
+        "Content-Type": MIME_BY_EXT[ext] ?? "image/webp",
+        "Cache-Control": "public, max-age=31536000, immutable",
+      },
+    });
+  }
+
+  // 2) On-demand local cache for card thumbnails & high-res art
+  if (segments[0] === "cards") {
     const filename = segments[segments.length - 1] ?? "";
     const isLarge = filename.endsWith("_lg.webp");
     const isSmall = filename.endsWith("_sm.webp");
@@ -52,14 +96,17 @@ export async function GET(
         .where(eq(cards.id, cardId))
         .limit(1);
 
-      const remoteUrl = isLarge ? card?.imageLarge : card?.imageSmall;
+      const remoteUrl = isLarge
+        ? card?.imageLarge || card?.imageSmall
+        : card?.imageSmall || card?.imageLarge;
+
       if (card && remoteUrl) {
         const rel = segments.join("/");
         let dl = await downloadAndCacheImage(remoteUrl, rel, {
           width: isLarge ? 600 : 252,
           quality: isLarge ? 86 : 80,
         });
-        if (!dl.saved && remoteUrl.endsWith(".webp")) {
+        if (!dl.buffer && remoteUrl.endsWith(".webp")) {
           dl = await downloadAndCacheImage(
             remoteUrl.replace(/\.webp$/, ".png"),
             rel,
@@ -69,45 +116,45 @@ export async function GET(
             }
           );
         }
-        if (dl.saved) {
-          await db
-            .update(cards)
-            .set(isLarge ? { localHighResPath: rel } : { localThumbPath: rel })
-            .where(eq(cards.id, card.id));
+
+        if (dl.buffer) {
+          if (dl.saved) {
+            await db
+              .update(cards)
+              .set(isLarge ? { localHighResPath: rel } : { localThumbPath: rel })
+              .where(eq(cards.id, card.id))
+              .catch(() => {});
+          }
+
+          // Opportunistically index visual fingerprint on first thumbnail view if missing
+          if (isSmall) {
+            void computeVisualFingerprint(dl.buffer)
+              .then((fp) =>
+                db
+                  .insert(cardFingerprints)
+                  .values({
+                    cardId: card.id,
+                    fullPhash: fp.fullPhash,
+                    artPhash: fp.artPhash,
+                    colorHistogram: fp.colorHistogram,
+                    updatedAt: new Date(),
+                  })
+                  .onConflictDoNothing()
+              )
+              .catch(() => {});
+          }
+
+          return new NextResponse(new Uint8Array(dl.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "image/webp",
+              "Cache-Control": "public, max-age=31536000, immutable",
+            },
+          });
         }
       }
     }
   }
 
-  if (!(await fileExists(safePath))) {
-    const placeholderPath = path.join(
-      process.cwd(),
-      "public",
-      "card-placeholder.svg"
-    );
-    try {
-      const svg = await fs.readFile(/*turbopackIgnore: true*/ placeholderPath);
-      return new NextResponse(new Uint8Array(svg), {
-        status: 200,
-        headers: {
-          "Content-Type": "image/svg+xml",
-          "Cache-Control": "public, max-age=300",
-        },
-      });
-    } catch {
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
-    }
-  }
-
-  const data = await fs.readFile(/*turbopackIgnore: true*/ safePath);
-  const ext = path.extname(safePath).toLowerCase();
-  const contentType = MIME_BY_EXT[ext] ?? "application/octet-stream";
-
-  return new NextResponse(new Uint8Array(data), {
-    status: 200,
-    headers: {
-      "Content-Type": contentType,
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  });
+  return servePlaceholder();
 }
