@@ -85,9 +85,9 @@ export async function sliceBinderPage(
 
   const cellW = W / cols;
   const cellH = H / rows;
-  // 4% inner trim inside each cell avoids dark binder pocket seams
-  const padX = Math.floor(cellW * 0.04);
-  const padY = Math.floor(cellH * 0.04);
+  // 3% inner trim inside each cell removes dark binder pocket divider seams while keeping card titles intact
+  const padX = Math.floor(cellW * 0.03);
+  const padY = Math.floor(cellH * 0.03);
 
   const pockets: SlicedBinderPocket[] = [];
   let slotIndex = 0;

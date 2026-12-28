@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs";
 import sharp from "sharp";
 import { createWorker, type Worker } from "tesseract.js";
+import { NATIONAL_POKEDEX } from "@/lib/pokedex";
 
 export interface LocalOcrResult {
   rawHeaderText: string;
@@ -10,9 +11,21 @@ export interface LocalOcrResult {
   guessedHp: number | null;
   guessedNumber: string | null;
   guessedSetTotal: string | null;
+  guessedSetCode: string | null;
 }
 
 let cachedWorkerPromise: Promise<Worker> | null = null;
+// Mutex queue so concurrent calls (e.g. 9-pocket binder scanning) NEVER scramble the singleton Tesseract worker!
+let ocrQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueOcrTask<T>(fn: () => Promise<T>): Promise<T> {
+  const run = ocrQueue.then(fn, fn);
+  ocrQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 async function getOcrWorker(): Promise<Worker> {
   if (!cachedWorkerPromise) {
@@ -38,11 +51,142 @@ async function getOcrWorker(): Promise<Worker> {
   return cachedWorkerPromise;
 }
 
+// Pre-normalized 1,025 National Pokedex species names for fuzzy OCR snapping
+const DEX_LOOKUP: Array<{ name: string; lower: string; alpha: string }> =
+  NATIONAL_POKEDEX.map((sp) => ({
+    name: sp.name,
+    lower: sp.name.toLowerCase(),
+    alpha: sp.name.toLowerCase().replace(/[^a-z]/g, ""),
+  }));
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) dp[j] = j;
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      dp[j] =
+        a[i - 1] === b[j - 1]
+          ? prev
+          : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+const CARD_PREFIX_WORDS = new Set([
+  "heat",
+  "wash",
+  "mow",
+  "frost",
+  "fan",
+  "alolan",
+  "galarian",
+  "hisuian",
+  "paldean",
+  "radiant",
+  "shining",
+  "dark",
+  "light",
+  "mega",
+  "origin",
+  "forme",
+  "bloodmoon",
+  "roaring",
+  "iron",
+  "flutter",
+  "great",
+  "scream",
+  "brute",
+  "slither",
+  "sandy",
+  "walking",
+  "raging",
+  "gouging",
+  "team",
+]);
+
+/**
+ * Attempts to snap noisy Tesseract header words (e.g. "Aer eee Heat Rotom" or "Chande1ure")
+ * to an official Pokémon species name (+ optional form prefix like "Heat" / "Alolan" / "ex").
+ */
+export function snapOcrNameToPokemon(rawText: string): string | null {
+  // Normalize common OCR digit-for-letter confusions inside words (0->o, 1->l/i, 5->s)
+  const repaired = rawText
+    .replace(/([a-zA-Z])0([a-zA-Z])/g, "$1o$2")
+    .replace(/([a-zA-Z])1([a-zA-Z])/g, "$1i$2")
+    .replace(/([a-zA-Z])5([a-zA-Z])/g, "$1s$2")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(
+      /\b(BASIC|STAGE\s*[12]|TRAINER|SUPPORTER|ITEM|STADIUM|ENERGY|TOOL|EVOLVES|FROM|PUT|ONTO)\b/gi,
+      " "
+    )
+    .replace(/HP\s*\d{2,3}|\d{2,3}\s*HP/gi, " ")
+    .replace(/[^a-zA-Z'é\-\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!repaired) return null;
+
+  const words = repaired.split(" ").filter((w) => w.length >= 2);
+  const hasEx = /\b(ex|gx|v|vmax|vstar)\b/i.test(rawText);
+  const suffixMatch = rawText.match(/\b(VMAX|VSTAR|GX|ex)\b/);
+  const suffix = suffixMatch ? suffixMatch[1] : hasEx ? "" : "";
+
+  let bestMatch: { species: string; dist: number; wordIdx: number } | null = null;
+
+  for (let i = 0; i < words.length; i++) {
+    const wAlpha = words[i].toLowerCase().replace(/[^a-z]/g, "");
+    if (wAlpha.length < 3) continue;
+
+    // Also test 2-word joined names like "Mr Mime", "Iron Hands", "Roaring Moon"
+    const pairAlpha =
+      i + 1 < words.length
+        ? (words[i] + words[i + 1]).toLowerCase().replace(/[^a-z]/g, "")
+        : "";
+
+    for (const sp of DEX_LOOKUP) {
+      // Exact match (instant win)
+      if (sp.alpha === wAlpha || (pairAlpha && sp.alpha === pairAlpha)) {
+        bestMatch = { species: sp.name, dist: 0, wordIdx: i };
+        break;
+      }
+      // Fuzzy match only on >=5 char words (prevents 3-letter noise snapping to "Mew"/"Muk")
+      if (wAlpha.length >= 5 && Math.abs(sp.alpha.length - wAlpha.length) <= 2) {
+        const maxAllowed = sp.alpha.length >= 8 ? 2 : 1;
+        const d = levenshtein(wAlpha, sp.alpha);
+        if (d <= maxAllowed && (!bestMatch || d < bestMatch.dist)) {
+          bestMatch = { species: sp.name, dist: d, wordIdx: i };
+        }
+      }
+    }
+    if (bestMatch?.dist === 0) break;
+  }
+
+  if (!bestMatch) return null;
+
+  // Preserve a valid form prefix immediately before the matched species (e.g. "Heat Rotom", "Alolan Vulpix")
+  const prevWord = bestMatch.wordIdx > 0 ? words[bestMatch.wordIdx - 1] : "";
+  const prefix =
+    prevWord && CARD_PREFIX_WORDS.has(prevWord.toLowerCase())
+      ? `${prevWord[0].toUpperCase()}${prevWord.slice(1).toLowerCase()} `
+      : "";
+
+  return `${prefix}${bestMatch.species}${suffix ? ` ${suffix}` : ""}`.trim();
+}
+
 function scoreNameCandidate(raw: string): { clean: string; score: number } {
   const stripped = raw
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(
-      /\b(BASIC|STAGE\s*[12]|TRAINER|SUPPORTER|ITEM|STADIUM|ENERGY|TOOL)\b/gi,
+      /\b(BASIC|STAGE\s*[12]|TRAINER|SUPPORTER|ITEM|STADIUM|ENERGY|TOOL|EVOLVES|FROM)\b/gi,
       " "
     )
     .replace(/HP\s*\d{2,3}|\d{2,3}\s*HP/gi, " ")
@@ -51,7 +195,6 @@ function scoreNameCandidate(raw: string): { clean: string; score: number } {
     .replace(/\s+/g, " ")
     .trim();
 
-  // Keep meaningful alphabetic words (>= 3 chars, ignoring stray 2-letter OCR artifacts like "ef")
   const words = stripped
     .split(" ")
     .filter((w) => w.length >= 3 && /[aeiouyAEIOUY]/.test(w));
@@ -89,39 +232,61 @@ export function parseOcrFields(
     }
   }
 
-  // Pick the cleaner card name between normal-polarity and inverted-polarity (full-art white text) OCR
-  const candA = scoreNameCandidate(headerText);
-  const candB = scoreNameCandidate(altHeaderText);
-  const best = candB.score > candA.score ? candB : candA;
-  const guessedName = best.clean.length >= 3 ? best.clean.slice(0, 42) : null;
+  // Prefer snapping to an official Pokemon species first (eliminates OCR noise like "Aer eee Heat Rotom")
+  const snapped =
+    snapOcrNameToPokemon(headerText) ?? snapOcrNameToPokemon(altHeaderText);
 
-  // Parse collector number from bottom strip (e.g. "119/103", "125/197", "SVP 056", "TG12/TG30")
+  let guessedName: string | null = snapped;
+  if (!guessedName) {
+    const candA = scoreNameCandidate(headerText);
+    const candB = scoreNameCandidate(altHeaderText);
+    const best = candB.score > candA.score ? candB : candA;
+    guessedName = best.clean.length >= 3 ? best.clean.slice(0, 42) : null;
+  }
+
+  // Parse collector number & optional modern 3-letter set code (e.g. "OBF EN 125/197", "DLR EN 119/103", "GG22/GG70")
   let guessedNumber: string | null = null;
   let guessedSetTotal: string | null = null;
+  let guessedSetCode: string | null = null;
 
-  const fracMatch = footerText.match(
-    /\b([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{1,3})\b/i
+  const setCodeMatch = footerText.match(
+    /\b([A-Z0-9]{2,4})\s+EN\s+([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{1,3})\b/i
   );
-  if (fracMatch) {
-    guessedNumber = fracMatch[1].replace(/^0+(?=\d)/, "");
-    guessedSetTotal = fracMatch[2].replace(/^0+(?=\d)/, "");
+  if (setCodeMatch) {
+    guessedSetCode = setCodeMatch[1].toUpperCase();
+    guessedNumber = setCodeMatch[2].replace(/^0+(?=\d)/, "");
+    guessedSetTotal = setCodeMatch[3].replace(/^0+(?=\d)/, "");
   } else {
-    const promoMatch = footerText.match(
-      /\b((?:SVP|SWSH|SM|XY|BW|MEP)\s*\d{1,3})\b/i
+    const fracMatch = footerText.match(
+      /\b([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{1,3})\b/i
     );
-    if (promoMatch) {
-      guessedNumber = promoMatch[1].replace(/\s+/g, "");
+    if (fracMatch) {
+      guessedNumber = fracMatch[1].replace(/^0+(?=\d)/, "");
+      guessedSetTotal = fracMatch[2].replace(/^0+(?=\d)/, "");
+    } else {
+      const promoMatch = footerText.match(
+        /\b((?:SVP|SWSH|SM|XY|BW|MEP)\s*\d{1,3})\b/i
+      );
+      if (promoMatch) {
+        guessedNumber = promoMatch[1].replace(/\s+/g, "");
+      }
     }
   }
 
-  return { guessedName, guessedHp, guessedNumber, guessedSetTotal };
+  return {
+    guessedName,
+    guessedHp,
+    guessedNumber,
+    guessedSetTotal,
+    guessedSetCode,
+  };
 }
 
 /**
- * Runs dual-polarity targeted local OCR on a card-cropped image buffer:
- * - Standard grayscale (reads black text on light cards)
- * - Inverted high-contrast threshold (reads white text on full-art / ex / V holos like Heat Rotom ex)
- * Zero external API calls or credits!
+ * Runs mutex-serialized dual-polarity targeted local OCR on a card-cropped image buffer:
+ * - Wider header crop (catches card title + HP even inside sleeved binder pockets)
+ * - Full-width footer crop (catches collector numbers on BOTH bottom-left modern AND bottom-right classic sets)
+ * - Snaps recognized names against the 1,025-species National Pokédex dictionary
  */
 export async function runLocalCardOcr(
   cardImageBuffer: Buffer
@@ -132,14 +297,16 @@ export async function runLocalCardOcr(
       .resize(630, 880, { fit: "fill" })
       .toBuffer();
 
+    // Wider & taller header band so sleeved cards / binder margins never chop off the Pokemon name
     const headerCrop = await sharp(normalized)
-      .extract({ left: 70, top: 8, width: 495, height: 92 })
-      .resize(990, 184)
+      .extract({ left: 32, top: 10, width: 566, height: 126 })
+      .resize(1132, 252)
       .toBuffer();
 
+    // Full-width bottom strip so both bottom-left (modern) AND bottom-right (classic/SM/XY/BW) numbers are read
     const footerCrop = await sharp(normalized)
-      .extract({ left: 10, top: 755, width: 360, height: 115 })
-      .resize(720, 230)
+      .extract({ left: 10, top: 735, width: 610, height: 135 })
+      .resize(1220, 270)
       .toBuffer();
 
     const [topNormal, topInverted, bottomNormal, bottomInverted] =
@@ -148,35 +315,52 @@ export async function runLocalCardOcr(
         sharp(headerCrop)
           .grayscale()
           .negate()
-          .threshold(75)
+          .threshold(80)
           .png()
           .toBuffer(),
         sharp(footerCrop).grayscale().normalise().sharpen().png().toBuffer(),
         sharp(footerCrop)
           .grayscale()
           .negate()
-          .threshold(75)
+          .threshold(80)
           .png()
           .toBuffer(),
       ]);
 
-    const worker = await getOcrWorker();
-    const topNormRes = await worker.recognize(topNormal);
-    const topInvRes = await worker.recognize(topInverted);
-    const botNormRes = await worker.recognize(bottomNormal);
-    const botInvRes = await worker.recognize(bottomInverted);
+    return await enqueueOcrTask(async () => {
+      const worker = await getOcrWorker();
+      const topNormRes = await worker.recognize(topNormal);
+      const rawHeaderNormal = topNormRes.data.text.trim();
 
-    const rawHeaderNormal = topNormRes.data.text.trim();
-    const rawHeaderInv = topInvRes.data.text.trim();
-    const rawFooterText = `${botNormRes.data.text.trim()}\n${botInvRes.data.text.trim()}`.trim();
+      // Only run inverted header OCR if normal polarity didn't already snap cleanly to a Pokemon + HP
+      const quickCheck = parseOcrFields(rawHeaderNormal, "");
+      let rawHeaderInv = "";
+      if (!quickCheck.guessedName || !quickCheck.guessedHp) {
+        const topInvRes = await worker.recognize(topInverted);
+        rawHeaderInv = topInvRes.data.text.trim();
+      }
 
-    const parsed = parseOcrFields(rawHeaderNormal, rawFooterText, rawHeaderInv);
+      const botNormRes = await worker.recognize(bottomNormal);
+      const botNormText = botNormRes.data.text.trim();
+      let botInvText = "";
+      if (!/\d{1,3}\s*\/\s*\d{1,3}/.test(botNormText)) {
+        const botInvRes = await worker.recognize(bottomInverted);
+        botInvText = botInvRes.data.text.trim();
+      }
 
-    return {
-      rawHeaderText: `${rawHeaderNormal} | ${rawHeaderInv}`.trim(),
-      rawFooterText,
-      ...parsed,
-    };
+      const rawFooterText = `${botNormText}\n${botInvText}`.trim();
+      const parsed = parseOcrFields(
+        rawHeaderNormal,
+        rawFooterText,
+        rawHeaderInv
+      );
+
+      return {
+        rawHeaderText: `${rawHeaderNormal} | ${rawHeaderInv}`.trim(),
+        rawFooterText,
+        ...parsed,
+      };
+    });
   } catch {
     return {
       rawHeaderText: "",
@@ -185,6 +369,7 @@ export async function runLocalCardOcr(
       guessedHp: null,
       guessedNumber: null,
       guessedSetTotal: null,
+      guessedSetCode: null,
     };
   }
 }

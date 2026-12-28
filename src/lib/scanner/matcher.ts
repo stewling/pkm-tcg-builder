@@ -161,7 +161,7 @@ export async function queryCandidatesFromTextHints(hints: {
           .from(cards)
           .innerJoin(cardSets, eq(cards.setId, cardSets.id))
           .where(or(...priorityConditions))
-          .limit(120)
+          .limit(250)
       : [];
 
   const broadRows = await db
@@ -169,7 +169,7 @@ export async function queryCandidatesFromTextHints(hints: {
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(or(...broadConditions))
-    .limit(120);
+    .limit(180);
 
   const deduped = new Map<string, (typeof priorityRows)[number]>();
   for (const r of [...priorityRows, ...broadRows]) {
@@ -320,9 +320,11 @@ export async function matchSingleCardLocally(
   ]);
 
   const visualScores = new Map<string, number>();
+  const fpByCardId = new Map<string, CachedFingerprintRow>();
   let bestVisual = 0;
 
   for (const fp of allFingerprints) {
+    fpByCardId.set(fp.cardId, fp);
     const sim = scoreVisualMatch(probeFingerprint, {
       fullPhash: fp.fullPhash,
       artPhash: fp.artPhash,
@@ -340,6 +342,7 @@ export async function matchSingleCardLocally(
     guessedNumber: null,
     guessedSetTotal: null,
     guessedHp: null,
+    guessedSetCode: null,
     rawHeaderText: "",
     rawFooterText: "",
   };
@@ -353,7 +356,27 @@ export async function matchSingleCardLocally(
       number: localOcr.guessedNumber,
       setTotal: localOcr.guessedSetTotal,
       hp: localOcr.guessedHp,
+      setHint: localOcr.guessedSetCode,
     });
+  }
+
+  // Visual x OCR Cross-Scoring: for EVERY card returned by OCR (even when binder glare
+  // pushed visual similarity below 0.42), score its visual fingerprint so the EXACT printing
+  // rises to #1 among 100+ printings of the same Pokemon (e.g. 5 different Pikachus)!
+  for (const cardId of ocrScores.keys()) {
+    if (!visualScores.has(cardId)) {
+      const fp = fpByCardId.get(cardId);
+      if (fp) {
+        const crossSim = scoreVisualMatch(probeFingerprint, {
+          fullPhash: fp.fullPhash,
+          artPhash: fp.artPhash,
+          colorHistogram: fp.colorHistogram,
+        });
+        if (crossSim >= 0.16) {
+          visualScores.set(cardId, crossSim);
+        }
+      }
+    }
   }
 
   const combinedScores = new Map<string, { score: number; reason: string }>();
@@ -369,13 +392,13 @@ export async function matchSingleCardLocally(
     let reason = "Local Visual Match";
 
     if (v > 0 && t > 0) {
-      combined = Math.min(0.99, v * 0.55 + t * 0.45 + 0.14);
+      combined = Math.min(0.99, v * 0.52 + t * 0.48 + 0.14);
       reason = "Local Visual + OCR Match";
-    } else if (v > 0) {
+    } else if (v >= 0.42) {
       combined = v * 0.92;
       reason = "Local Visual Fingerprint";
     } else if (t >= 0.35) {
-      combined = t * 0.88;
+      combined = t * 0.85;
       reason = "Local OCR Match";
     } else {
       continue;

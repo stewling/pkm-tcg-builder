@@ -105,9 +105,9 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      // Run full Visual + OCR per pocket (not skipping OCR) for higher binder accuracy
+      // Run full Visual + OCR on each pre-aligned pocket crop (skipAutoCrop preserves exact grid alignment)
       const match = await matchSingleCardLocally(pocket.buffer, {
-        skipAutoCrop: false,
+        skipAutoCrop: true,
         fastMode: false,
         limit: 3,
       });

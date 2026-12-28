@@ -189,9 +189,9 @@ export default function ScannerPage() {
   const steadyTicksRef = useRef<number>(0);
   const autoScanBusyRef = useRef<boolean>(false);
 
-  // Mode: starts in Single Card mode, with toggle to enable Binder Page scanning
+  // Mode: starts in Single Card mode with Continuous Auto-Scan enabled by default
   const [scanMode, setScanMode] = useState<"single" | "binder">("single");
-  const [autoScanEnabled, setAutoScanEnabled] = useState(false);
+  const [autoScanEnabled, setAutoScanEnabled] = useState(true);
   const [turboAutoAdd, setTurboAutoAdd] = useState(false);
   const [autoStatus, setAutoStatus] = useState<
     "idle" | "aiming" | "blurry" | "steady" | "scanning" | "matched"
@@ -545,74 +545,34 @@ export default function ScannerPage() {
   );
 
   /**
-   * Captures the exact guide region. When `preferStillPhoto` is true (manual Scan Card & Binder Page),
-   * uses Android Chrome's hardware `ImageCapture.takePhoto()` (12MP autofocus still pipeline!)
-   * for drastically sharper cards & binder pockets, falling back cleanly to `<video>` canvas on iOS.
+   * Captures the exact guide region directly from the HD `<video>` frame (e.g. 1440x2560).
+   * Using `<video>` guarantees 1:1 pixel-for-pixel FOV & orientation alignment with the
+   * on-screen dashed guide boxes (unlike `ImageCapture.takePhoto()`, whose 4:3 still sensor
+   * FOV & EXIF orientation differ from the 9:16 preview stream and shift the crop!).
    */
   const captureLiveVideoCrop = useCallback(
-    async (
-      targetW: number,
-      targetH: number,
-      preferStillPhoto = false
-    ): Promise<Blob | null> => {
+    async (targetW: number, targetH: number): Promise<Blob | null> => {
       const video = videoRef.current;
-      const track = streamRef.current?.getVideoTracks()?.[0];
-
-      // 1) Try hardware full-resolution still capture via ImageCapture API (Android Chrome / Xiaomi 14!)
-      if (
-        preferStillPhoto &&
-        track &&
-        typeof window !== "undefined" &&
-        "ImageCapture" in window
-      ) {
-        try {
-          const IC = (
-            window as unknown as {
-              ImageCapture: new (t: MediaStreamTrack) => {
-                takePhoto: () => Promise<Blob>;
-              };
-            }
-          ).ImageCapture;
-          const ic = new IC(track);
-          const photoBlob = await ic.takePhoto();
-          const bitmap = await createImageBitmap(photoBlob);
-          const { sx, sy, sw, sh } = computeGuideCropRect(
-            bitmap.width,
-            bitmap.height
-          );
-          const canvas = document.createElement("canvas");
-          canvas.width = targetW;
-          canvas.height = targetH;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, targetW, targetH);
-            bitmap.close?.();
-            const cropped = await new Promise<Blob | null>((resolve) =>
-              canvas.toBlob((b) => resolve(b), "image/jpeg", 0.92)
-            );
-            if (cropped) return cropped;
-          }
-          bitmap.close?.();
-        } catch {
-          // Fall back cleanly to live video canvas capture
-        }
-      }
-
-      // 2) Live <video> canvas crop (used by continuous Auto-Scan & iOS Safari fallback)
       if (!video || !video.videoWidth || !video.videoHeight) return null;
-      const canvas = document.createElement("canvas");
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
 
       const { sx, sy, sw, sh } = computeGuideCropRect(
         video.videoWidth,
         video.videoHeight
       );
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+      // Preserve native pixel sharpness without upscaling blurry pixels
+      const outW = Math.min(targetW, Math.max(320, Math.round(sw)));
+      const outH = Math.min(targetH, Math.max(440, Math.round(sh)));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
       return new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.9)
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92)
       );
     },
     [computeGuideCropRect]
@@ -782,7 +742,7 @@ export default function ScannerPage() {
 
         try {
           // Use high-res crop (756x1056) for sharp OCR & visual fingerprinting
-          const blob = await captureLiveVideoCrop(756, 1056, false);
+          const blob = await captureLiveVideoCrop(756, 1056);
           if (!blob) return;
           lastScannedSampleRef.current = gray;
 
@@ -896,8 +856,7 @@ export default function ScannerPage() {
       resetForNextScan();
       return;
     }
-    // Use hardware ImageCapture.takePhoto() for maximum sharpness on Android/Xiaomi!
-    const blob = await captureLiveVideoCrop(840, 1172, true);
+    const blob = await captureLiveVideoCrop(840, 1172);
     if (!blob) return;
     setLastBlob(blob);
     setPreviewUrl(URL.createObjectURL(blob));
@@ -962,7 +921,7 @@ export default function ScannerPage() {
             >
           ) => ({
             ...s,
-            included: !s.isEmpty && s.candidates.length > 0,
+            included: !s.isEmpty && (s.candidates[0]?.confidence ?? 0) >= 55,
             selectedCandidateIdx: 0,
             quantity: 1,
             variant: "normal",
@@ -976,10 +935,10 @@ export default function ScannerPage() {
 
   const handleBinderCapture = async () => {
     const meta = LAYOUT_META[binderLayout];
-    // High-resolution hardware still capture (1500x2100 for 3x3 => 500x700px per pocket!)
+    // Captures exact pixel-aligned guide crop from the HD video stream (1440x2560)
     const targetW = meta.cols * 500;
     const targetH = meta.rows * 700;
-    const blob = await captureLiveVideoCrop(targetW, targetH, true);
+    const blob = await captureLiveVideoCrop(targetW, targetH);
     if (!blob) return;
     await submitBinderScan(blob);
   };
@@ -1221,7 +1180,7 @@ export default function ScannerPage() {
                 color: autoScanEnabled ? "var(--success)" : "var(--text-muted)",
               }}
             />
-            <span>Continuous Auto-Scan (Barcode Mode)</span>
+            <span>Continuous Auto-Scan</span>
           </label>
 
           {autoScanEnabled && (
