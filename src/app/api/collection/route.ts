@@ -84,6 +84,7 @@ export async function GET(req: NextRequest) {
       setId: cards.setId,
       setName: cardSets.name,
       setSeries: cardSets.series,
+      setReleaseDate: cardSets.releaseDate,
       ptcgoCode: cardSets.ptcgoCode,
       supertype: cards.supertype,
       subtypes: cards.subtypes,

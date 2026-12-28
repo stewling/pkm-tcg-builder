@@ -410,7 +410,12 @@ export default function CardsExplorerPage() {
                         borderColor: "var(--accent)",
                         boxShadow: "0 0 0 2px var(--accent)",
                       }
-                    : undefined
+                    : (card.ownedUngraded ?? 0) > 0
+                      ? {
+                          borderColor: "#10b981",
+                          boxShadow: "0 0 0 1px rgba(16, 185, 129, 0.55)",
+                        }
+                      : undefined
                 }
               >
                 <div className="relative w-full aspect-[245/342] rounded-lg overflow-hidden bg-black/20">
@@ -449,20 +454,21 @@ export default function CardsExplorerPage() {
 
                   {(card.ownedUngraded ?? 0) > 0 && (
                     <span
-                      className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold shadow"
+                      className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg ring-2 ring-white/95"
                       style={{
-                        backgroundColor: "var(--success)",
-                        color: "#052e16",
+                        backgroundColor: "#10b981",
+                        color: "#022c22",
                       }}
                     >
-                      {card.ownedUngraded}× Owned
+                      <Check className="w-3 h-3 stroke-[3]" />
+                      <span>{card.ownedUngraded}× Owned</span>
                     </span>
                   )}
                   {(card.ownedGraded ?? 0) > 0 && (
                     <span
-                      className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-0.5 shadow"
+                      className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold inline-flex items-center gap-0.5 shadow-lg ring-2 ring-white/90"
                       style={{
-                        backgroundColor: "var(--warning)",
+                        backgroundColor: "#f59e0b",
                         color: "#1c1917",
                       }}
                     >
