@@ -4,6 +4,7 @@ import {
   isPocketLikelyEmpty,
   parseBinderLayout,
   sliceBinderPage,
+  trimBinderPocketToCard,
 } from "@/lib/scanner/binder-slicer";
 
 describe("Binder Page Slicer & Empty Pocket Detection", () => {
@@ -62,5 +63,25 @@ describe("Binder Page Slicer & Empty Pocket Detection", () => {
     );
     expect(pockets[4].isEmpty).toBe(true);
     expect(pockets[8].isEmpty).toBe(true);
+  });
+
+  it("trims dark plastic binder seams from shifted corner pockets (e.g. top-left #1)", async () => {
+    // Simulated top-left pocket with thick dark binder margins on top & left
+    const shiftedCornerSvg = `
+      <svg width="300" height="420" xmlns="http://www.w3.org/2000/svg">
+        <rect width="300" height="420" fill="#141418"/>
+        <rect x="42" y="54" width="246" height="344" rx="10" fill="#d1d5db"/>
+        <rect x="54" y="90" width="222" height="140" fill="#38bdf8"/>
+      </svg>
+    `;
+    const shiftedBuf = await sharp(Buffer.from(shiftedCornerSvg))
+      .jpeg({ quality: 92 })
+      .toBuffer();
+
+    const trimmed = await trimBinderPocketToCard(shiftedBuf);
+    const meta = await sharp(trimmed).metadata();
+    // Should trim away the dark top/left margins so width & height shrink tightly onto the card
+    expect(meta.width ?? 300).toBeLessThan(275);
+    expect(meta.height ?? 420).toBeLessThan(390);
   });
 });

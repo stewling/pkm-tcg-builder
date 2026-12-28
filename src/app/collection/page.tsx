@@ -10,6 +10,7 @@ import {
   LayoutList,
   Lock,
   Minus,
+  PackageOpen,
   Plus,
   Search,
   Star,
@@ -63,6 +64,7 @@ interface CollectionItemRow {
   isGraded: boolean;
   isFavorite: boolean;
   excludeFromDecks: boolean;
+  isPackPull?: boolean;
   isDeckExcluded: boolean;
   gradingCompany: string | null;
   gradeValue: string | null;
@@ -145,6 +147,7 @@ export default function CollectionPage() {
       totalPaidGbp: number;
       trackedMarketGbp: number;
       paidTrackedItems: number;
+      packPullCount?: number;
       gainLossGbp: number | null;
       gainLossPct: number | null;
     };
@@ -168,7 +171,7 @@ export default function CollectionPage() {
   const [setMode, setSetMode] = useState<"standard" | "master">("standard");
   const [q, setQ] = useState("");
   const [playFilter, setPlayFilter] = useState<
-    "all" | "playable" | "collector_only" | "graded"
+    "all" | "playable" | "collector_only" | "graded" | "pack_pull" | "purchased"
   >("all");
   const [sortBy, setSortBy] = useState<
     | "added_desc"
@@ -314,6 +317,15 @@ export default function CollectionPage() {
       if (playFilter === "playable" && it.isDeckExcluded) return false;
       if (playFilter === "collector_only" && !it.isDeckExcluded) return false;
       if (playFilter === "graded" && !it.isGraded) return false;
+      if (playFilter === "pack_pull" && !it.isPackPull) return false;
+      if (
+        playFilter === "purchased" &&
+        (it.isPackPull ||
+          it.paidUnitGbp === null ||
+          it.paidUnitGbp === undefined)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [items, tab, activeCustomColId, playFilter]);
@@ -591,7 +603,19 @@ export default function CollectionPage() {
               {item.forTradeQty} For Trade
             </span>
           )}
-          {item.paidUnitGbp !== null && item.paidUnitGbp !== undefined ? (
+          {item.isPackPull ? (
+            <span
+              className="px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1"
+              style={{
+                backgroundColor: "rgba(16,185,129,0.16)",
+                color: "var(--success)",
+              }}
+              title="Pulled from a Booster Pack"
+            >
+              <PackageOpen className="w-3 h-3" />
+              Pack Pull
+            </span>
+          ) : item.paidUnitGbp !== null && item.paidUnitGbp !== undefined ? (
             <button
               type="button"
               onClick={() => {
@@ -958,12 +982,19 @@ export default function CollectionPage() {
                 />
                 <span>Collection Value Trend &amp; Gain/Loss</span>
               </div>
-              {summary.valueHistory && summary.valueHistory.length > 0 && (
-                <span className="text-[10px] opacity-70">
-                  {summary.valueHistory.length} snapshot
-                  {summary.valueHistory.length === 1 ? "" : "s"}
-                </span>
-              )}
+              <div className="flex items-center gap-2 text-[10px] opacity-75">
+                {(summary.paidSummary?.packPullCount ?? 0) > 0 && (
+                  <span style={{ color: "var(--success)" }}>
+                    {summary.paidSummary?.packPullCount} Pack Pulls
+                  </span>
+                )}
+                {summary.valueHistory && summary.valueHistory.length > 0 && (
+                  <span>
+                    {summary.valueHistory.length} snapshot
+                    {summary.valueHistory.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
             </div>
 
             {summary.paidSummary && summary.paidSummary.paidTrackedItems > 0 ? (
@@ -1556,6 +1587,8 @@ export default function CollectionPage() {
                       | "playable"
                       | "collector_only"
                       | "graded"
+                      | "pack_pull"
+                      | "purchased"
                   )
                 }
                 className="input-field text-sm"
@@ -1567,6 +1600,8 @@ export default function CollectionPage() {
                   Show: Collector Only / Locked
                 </option>
                 <option value="graded">Show: Graded Slabs Only</option>
+                <option value="pack_pull">Show: Booster Pack Pulls Only</option>
+                <option value="purchased">Show: Purchased Singles Only</option>
               </select>
             </div>
           </div>

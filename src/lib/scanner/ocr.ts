@@ -7,6 +7,7 @@ import { NATIONAL_POKEDEX } from "@/lib/pokedex";
 export interface LocalOcrResult {
   rawHeaderText: string;
   rawFooterText: string;
+  rawBodyText: string;
   guessedName: string | null;
   guessedHp: number | null;
   guessedNumber: string | null;
@@ -209,7 +210,7 @@ export function parseOcrFields(
   headerText: string,
   footerText: string,
   altHeaderText = ""
-): Omit<LocalOcrResult, "rawHeaderText" | "rawFooterText"> {
+): Omit<LocalOcrResult, "rawHeaderText" | "rawFooterText" | "rawBodyText"> {
   const combinedHeader = `${headerText}\n${altHeaderText}`;
 
   // Parse HP: explicit "HP 190" OR trailing multiple-of-10 Pokemon HP (30..380) on header line
@@ -257,12 +258,24 @@ export function parseOcrFields(
     guessedNumber = setCodeMatch[2].replace(/^0+(?=\d)/, "");
     guessedSetTotal = setCodeMatch[3].replace(/^0+(?=\d)/, "");
   } else {
-    const fracMatch = footerText.match(
-      /\b([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{1,3})\b/i
+    // Some anniversary/subset cards print TWO fractions (e.g. "026/128  04/30").
+    // Prefer the main set fraction (larger total between 25 and 400) over a mini sub-counter.
+    const allFracs = Array.from(
+      footerText.matchAll(
+        /\b([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{1,3})\b/gi
+      )
     );
-    if (fracMatch) {
-      guessedNumber = fracMatch[1].replace(/^0+(?=\d)/, "");
-      guessedSetTotal = fracMatch[2].replace(/^0+(?=\d)/, "");
+    if (allFracs.length > 0) {
+      allFracs.sort((a, b) => {
+        const totA = Number.parseInt(a[2].replace(/\D/g, ""), 10) || 0;
+        const totB = Number.parseInt(b[2].replace(/\D/g, ""), 10) || 0;
+        const validA = totA >= 25 && totA <= 400 ? 1 : 0;
+        const validB = totB >= 25 && totB <= 400 ? 1 : 0;
+        if (validB !== validA) return validB - validA;
+        return totB - totA;
+      });
+      guessedNumber = allFracs[0][1].replace(/^0+(?=\d)/, "");
+      guessedSetTotal = allFracs[0][2].replace(/^0+(?=\d)/, "");
     } else {
       const promoMatch = footerText.match(
         /\b((?:SVP|SWSH|SM|XY|BW|MEP)\s*\d{1,3})\b/i
@@ -289,7 +302,8 @@ export function parseOcrFields(
  * - Snaps recognized names against the 1,025-species National Pokédex dictionary
  */
 export async function runLocalCardOcr(
-  cardImageBuffer: Buffer
+  cardImageBuffer: Buffer,
+  options?: { includeBodyOcr?: boolean }
 ): Promise<LocalOcrResult> {
   try {
     const normalized = await sharp(cardImageBuffer)
@@ -308,6 +322,18 @@ export async function runLocalCardOcr(
       .extract({ left: 10, top: 735, width: 610, height: 135 })
       .resize(1220, 270)
       .toBuffer();
+
+    // Optional middle attack-name strip (disambiguates 100+ printings of Pikachu/Charizard/etc.)
+    const bodyCrop = options?.includeBodyOcr
+      ? await sharp(normalized)
+          .extract({ left: 26, top: 445, width: 578, height: 255 })
+          .resize(867, 382)
+          .grayscale()
+          .normalise()
+          .sharpen()
+          .png()
+          .toBuffer()
+      : null;
 
     const [topNormal, topInverted, bottomNormal, bottomInverted] =
       await Promise.all([
@@ -348,6 +374,12 @@ export async function runLocalCardOcr(
         botInvText = botInvRes.data.text.trim();
       }
 
+      let rawBodyText = "";
+      if (bodyCrop) {
+        const bodyRes = await worker.recognize(bodyCrop);
+        rawBodyText = bodyRes.data.text.trim();
+      }
+
       const rawFooterText = `${botNormText}\n${botInvText}`.trim();
       const parsed = parseOcrFields(
         rawHeaderNormal,
@@ -358,6 +390,7 @@ export async function runLocalCardOcr(
       return {
         rawHeaderText: `${rawHeaderNormal} | ${rawHeaderInv}`.trim(),
         rawFooterText,
+        rawBodyText,
         ...parsed,
       };
     });
@@ -365,6 +398,7 @@ export async function runLocalCardOcr(
     return {
       rawHeaderText: "",
       rawFooterText: "",
+      rawBodyText: "",
       guessedName: null,
       guessedHp: null,
       guessedNumber: null,

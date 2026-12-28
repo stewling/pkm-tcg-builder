@@ -1,12 +1,19 @@
+import fs from "fs/promises";
 import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
-import { cardFingerprints, cards, cardSets } from "@/db/schema";
-import { toCardThumbUrl } from "@/lib/media-cache";
+import { cardFingerprints, cards, cardSets, type CardAttack } from "@/db/schema";
+import {
+  getCardThumbRelativePath,
+  resolveSafeMediaPath,
+  toCardThumbUrl,
+} from "@/lib/media-cache";
 import { resolveCardPriceRange } from "@/lib/pricing";
 import {
   autoCropCardBuffer,
+  computeThumbPatch,
   computeVisualFingerprint,
+  scoreThumbTemplateMatch,
   scoreVisualMatch,
 } from "@/lib/scanner/fingerprint";
 import { runLocalCardOcr } from "@/lib/scanner/ocr";
@@ -81,23 +88,80 @@ export function hasValidImageMagicBytes(buf: Buffer): boolean {
   return false;
 }
 
+/**
+ * Normalizes a Pokemon collector number by stripping leading zeros before digits
+ * (e.g. "026" -> "26", "SVP001" -> "svp1", "GG04" -> "gg4").
+ */
+export function normalizeCardNumber(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^([A-Za-z]*)0+(?=\d)/, "$1")
+    .toLowerCase();
+}
+
+/**
+ * Generates exact + zero-padded localId lookup variants so Postgres index queries
+ * match both classic unpadded IDs ("26") and modern TCGdex padded IDs ("026", "0026").
+ */
+export function buildLocalIdVariants(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const set = new Set<string>([trimmed]);
+
+  const m = trimmed.match(/^([A-Za-z]*)(\d+)([A-Za-z]?)$/);
+  if (m) {
+    const prefix = m[1];
+    const numStr = m[2].replace(/^0+(?=\d)/, "");
+    const suffix = m[3];
+    set.add(`${prefix}${numStr}${suffix}`);
+    if (numStr.length < 2) set.add(`${prefix}${numStr.padStart(2, "0")}${suffix}`);
+    if (numStr.length < 3) set.add(`${prefix}${numStr.padStart(3, "0")}${suffix}`);
+    if (prefix) {
+      const up = prefix.toUpperCase();
+      set.add(`${up}${numStr}${suffix}`);
+      if (numStr.length < 2) set.add(`${up}${numStr.padStart(2, "0")}${suffix}`);
+      if (numStr.length < 3) set.add(`${up}${numStr.padStart(3, "0")}${suffix}`);
+    }
+  }
+  return Array.from(set);
+}
+
 export async function queryCandidatesFromTextHints(hints: {
   name?: string | null;
   number?: string | null;
   setTotal?: string | null;
   hp?: number | null;
   setHint?: string | null;
+  bodyText?: string | null;
 }): Promise<Map<string, number>> {
   const textScores = new Map<string, number>();
+  const exactConditions = [];
   const priorityConditions = [];
   const broadConditions = [];
 
-  if (hints.number) {
-    const cleanNum = hints.number.replace(/^0+(?=\d)/, "");
-    priorityConditions.push(eq(cards.localId, cleanNum));
-    priorityConditions.push(eq(cards.localId, hints.number));
-    broadConditions.push(eq(cards.localId, cleanNum));
-    broadConditions.push(eq(cards.localId, hints.number));
+  const numVariants = buildLocalIdVariants(hints.number);
+  const cleanHintNum = normalizeCardNumber(hints.number);
+  const setTotalInt = hints.setTotal
+    ? Number.parseInt(hints.setTotal.replace(/\D/g, ""), 10)
+    : Number.NaN;
+  const hasSetTotal = Number.isFinite(setTotalInt) && setTotalInt > 0;
+
+  if (numVariants.length > 0) {
+    priorityConditions.push(inArray(cards.localId, numVariants));
+    broadConditions.push(inArray(cards.localId, numVariants));
+    if (hasSetTotal) {
+      exactConditions.push(
+        and(
+          inArray(cards.localId, numVariants),
+          or(
+            eq(cardSets.officialCount, setTotalInt),
+            eq(cardSets.totalCount, setTotalInt)
+          )
+        )
+      );
+    }
   }
 
   const nameTokens = (hints.name ?? "")
@@ -106,6 +170,21 @@ export async function queryCandidatesFromTextHints(hints: {
     .filter((w) => w.length >= 4);
 
   if (hints.name && hints.name.length >= 3) {
+    // Tier-0 exact intersections guarantee e.g. Pikachu + 026 + 70 HP is NEVER truncated
+    if (numVariants.length > 0) {
+      exactConditions.push(
+        and(
+          inArray(cards.localId, numVariants),
+          ilike(cards.name, `%${hints.name}%`)
+        )
+      );
+    }
+    if (hints.hp) {
+      exactConditions.push(
+        and(eq(cards.hp, hints.hp), ilike(cards.name, `%${hints.name}%`))
+      );
+    }
+
     priorityConditions.push(ilike(cards.name, `%${hints.name}%`));
     broadConditions.push(ilike(cards.name, `%${hints.name}%`));
     broadConditions.push(sql`similarity(${cards.name}, ${hints.name}) > 0.25`);
@@ -132,7 +211,7 @@ export async function queryCandidatesFromTextHints(hints: {
         const stem = tok.length >= 5 ? tok.slice(0, -1) : tok;
         return ilike(cards.name, `%${stem}%`);
       });
-      priorityConditions.push(and(eq(cards.hp, hints.hp), or(...tokenOrs)));
+      exactConditions.push(and(eq(cards.hp, hints.hp), or(...tokenOrs)));
     }
 
     for (const tok of nameTokens.slice(0, 3)) {
@@ -141,18 +220,32 @@ export async function queryCandidatesFromTextHints(hints: {
     }
   }
 
-  if (broadConditions.length === 0) return textScores;
+  if (broadConditions.length === 0 && exactConditions.length === 0) {
+    return textScores;
+  }
 
   const selectFields = {
     id: cards.id,
     name: cards.name,
     localId: cards.localId,
     hp: cards.hp,
+    attacks: cards.attacks,
     setId: cards.setId,
     setName: cardSets.name,
     officialCount: cardSets.officialCount,
+    totalCount: cardSets.totalCount,
     ptcgoCode: cardSets.ptcgoCode,
   };
+
+  const exactRows =
+    exactConditions.length > 0
+      ? await db
+          .select(selectFields)
+          .from(cards)
+          .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+          .where(or(...exactConditions))
+          .limit(150)
+      : [];
 
   const priorityRows =
     priorityConditions.length > 0
@@ -164,31 +257,40 @@ export async function queryCandidatesFromTextHints(hints: {
           .limit(250)
       : [];
 
-  const broadRows = await db
-    .select(selectFields)
-    .from(cards)
-    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-    .where(or(...broadConditions))
-    .limit(180);
+  const broadRows =
+    broadConditions.length > 0
+      ? await db
+          .select(selectFields)
+          .from(cards)
+          .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+          .where(or(...broadConditions))
+          .limit(180)
+      : [];
 
   const deduped = new Map<string, (typeof priorityRows)[number]>();
-  for (const r of [...priorityRows, ...broadRows]) {
+  for (const r of [...exactRows, ...priorityRows, ...broadRows]) {
     deduped.set(r.id, r);
   }
 
+  const normalizedBody = (hints.bodyText ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
   for (const row of deduped.values()) {
     let score = 0;
-    if (hints.number) {
-      const cleanNum = hints.number.replace(/^0+(?=\d)/, "");
-      if (row.localId === cleanNum || row.localId === hints.number) {
+    if (cleanHintNum) {
+      const rowCleanNum = normalizeCardNumber(row.localId);
+      if (rowCleanNum === cleanHintNum) {
         score += 0.45;
       }
     }
     if (
-      hints.setTotal &&
-      row.officialCount === Number.parseInt(hints.setTotal, 10)
+      hasSetTotal &&
+      (row.officialCount === setTotalInt || row.totalCount === setTotalInt)
     ) {
-      score += 0.15;
+      score += 0.18;
     }
     if (hints.name) {
       const a = row.name.toLowerCase();
@@ -218,9 +320,29 @@ export async function queryCandidatesFromTextHints(hints: {
         row.setName.toLowerCase().includes(sh) ||
         (row.ptcgoCode ?? "").toLowerCase() === sh
       ) {
-        score += 0.15;
+        score += 0.2;
       }
     }
+    // Attack name confirmation (e.g. "Peer At" instantly distinguishes 30th Celebration Pikachu from 100+ other Pikachus!)
+    if (normalizedBody.length >= 4 && Array.isArray(row.attacks)) {
+      const attacks = row.attacks as CardAttack[];
+      let attackMatched = false;
+      for (const atk of attacks) {
+        const atkName = (atk?.name ?? "")
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (atkName.length >= 4 && normalizedBody.includes(atkName)) {
+          attackMatched = true;
+          break;
+        }
+      }
+      if (attackMatched) {
+        score += 0.35;
+      }
+    }
+
     if (score > 0) {
       textScores.set(row.id, Math.min(1, score));
     }
@@ -289,16 +411,90 @@ export interface LocalCardMatchOutput {
   candidates: ScanCandidateResult[];
 }
 
+async function readLocalCachedThumbBuffer(
+  setId: string,
+  cardId: string,
+  localThumbPath: string | null
+): Promise<Buffer | null> {
+  const rel =
+    localThumbPath && localThumbPath.trim()
+      ? localThumbPath.trim().replace(/^\/+/, "")
+      : getCardThumbRelativePath(setId, cardId);
+  const segs = rel.split("/").filter(Boolean);
+  const primary = resolveSafeMediaPath(segs);
+  const fallback = resolveSafeMediaPath(segs, "/tmp/pkm-media-cache");
+
+  for (const fullPath of [primary, fallback]) {
+    if (!fullPath) continue;
+    try {
+      return await fs.readFile(/*turbopackIgnore: true*/ fullPath);
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
 /**
- * Matches a single card buffer locally using in-memory cached visual fingerprints + local OCR.
- * In `fastMode` (used by Live Auto-Scan), skips OCR when a visual fingerprint hits >= 0.80
- * for ultra-fast barcode-like latency (~100-250ms).
+ * Computes glare-invariant ZNCC pixel correlation against locally cached official card
+ * thumbnails for the top candidate IDs (~15-25ms total). Separates lookalike printings
+ * (e.g. 30th Celebration Pikachu #026 vs Wizards Promo Pikachu #26) even through glossy sleeves!
+ */
+async function scoreCandidatesWithCachedThumbZncc(
+  probeBuffer: Buffer,
+  candidateIds: string[]
+): Promise<Map<string, number>> {
+  const znccScores = new Map<string, number>();
+  if (candidateIds.length === 0) return znccScores;
+
+  try {
+    const [probePatch, rows] = await Promise.all([
+      computeThumbPatch(probeBuffer),
+      db
+        .select({
+          id: cards.id,
+          setId: cards.setId,
+          localThumbPath: cards.localThumbPath,
+        })
+        .from(cards)
+        .where(inArray(cards.id, candidateIds)),
+    ]);
+
+    await Promise.all(
+      rows.map(async (row) => {
+        const buf = await readLocalCachedThumbBuffer(
+          row.setId,
+          row.id,
+          row.localThumbPath
+        );
+        if (!buf) return;
+        try {
+          const candPatch = await computeThumbPatch(buf);
+          const sim = scoreThumbTemplateMatch(probePatch, candPatch);
+          znccScores.set(row.id, sim);
+        } catch {
+          // Non-fatal
+        }
+      })
+    );
+  } catch {
+    // Non-fatal if cache is unavailable
+  }
+
+  return znccScores;
+}
+
+/**
+ * Matches a single card buffer locally using in-memory cached visual fingerprints,
+ * targeted local OCR (header + footer + optional attack text), and glare-invariant ZNCC
+ * template verification against locally cached official UK card artwork.
  */
 export async function matchSingleCardLocally(
   buffer: Buffer,
   options?: {
     skipAutoCrop?: boolean;
     fastMode?: boolean;
+    includeBodyOcr?: boolean;
     limit?: number;
   }
 ): Promise<LocalCardMatchOutput> {
@@ -345,24 +541,26 @@ export async function matchSingleCardLocally(
     guessedSetCode: null,
     rawHeaderText: "",
     rawFooterText: "",
+    rawBodyText: "",
   };
   let ocrScores = new Map<string, number>();
 
   // Only skip OCR in fastMode when visual fingerprint is a near-exact lock (>= 0.84)
   if (!options?.fastMode || bestVisual < 0.84) {
-    localOcr = await runLocalCardOcr(cropped);
+    localOcr = await runLocalCardOcr(cropped, {
+      includeBodyOcr: options?.includeBodyOcr ?? true,
+    });
     ocrScores = await queryCandidatesFromTextHints({
       name: localOcr.guessedName,
       number: localOcr.guessedNumber,
       setTotal: localOcr.guessedSetTotal,
       hp: localOcr.guessedHp,
       setHint: localOcr.guessedSetCode,
+      bodyText: localOcr.rawBodyText,
     });
   }
 
-  // Visual x OCR Cross-Scoring: for EVERY card returned by OCR (even when binder glare
-  // pushed visual similarity below 0.42), score its visual fingerprint so the EXACT printing
-  // rises to #1 among 100+ printings of the same Pokemon (e.g. 5 different Pikachus)!
+  // Visual x OCR Cross-Scoring: score every OCR candidate's visual fingerprint
   for (const cardId of ocrScores.keys()) {
     if (!visualScores.has(cardId)) {
       const fp = fpByCardId.get(cardId);
@@ -372,12 +570,25 @@ export async function matchSingleCardLocally(
           artPhash: fp.artPhash,
           colorHistogram: fp.colorHistogram,
         });
-        if (crossSim >= 0.16) {
+        if (crossSim >= 0.08) {
           visualScores.set(cardId, crossSim);
         }
       }
     }
   }
+
+  // Gather top 24 preliminary candidates for glare-invariant ZNCC pixel reranking
+  const prelimIds = Array.from(
+    new Set([...visualScores.keys(), ...ocrScores.keys()])
+  )
+    .sort((a, b) => {
+      const sA = (ocrScores.get(a) ?? 0) * 0.55 + (visualScores.get(a) ?? 0) * 0.45;
+      const sB = (ocrScores.get(b) ?? 0) * 0.55 + (visualScores.get(b) ?? 0) * 0.45;
+      return sB - sA;
+    })
+    .slice(0, 24);
+
+  const znccScores = await scoreCandidatesWithCachedThumbZncc(cropped, prelimIds);
 
   const combinedScores = new Map<string, { score: number; reason: string }>();
   const allCandidateIds = new Set([
@@ -386,19 +597,30 @@ export async function matchSingleCardLocally(
   ]);
 
   for (const cardId of allCandidateIds) {
-    const v = visualScores.get(cardId) ?? 0;
+    const phashVis = visualScores.get(cardId) ?? 0;
+    const zncc = znccScores.get(cardId);
+    // Use the stronger of pHash and glare-invariant ZNCC when verified against cached artwork
+    const v = zncc !== undefined ? Math.max(phashVis, zncc) : phashVis;
     const t = ocrScores.get(cardId) ?? 0;
     let combined = 0;
     let reason = "Local Visual Match";
 
-    if (v > 0 && t > 0) {
-      combined = Math.min(0.99, v * 0.52 + t * 0.48 + 0.14);
+    if (t > 0 && zncc !== undefined && zncc >= 0.44) {
+      // Glare-invariant pixel artwork + OCR confirmation — rock-solid printing lock!
+      combined = Math.min(0.99, zncc * 0.54 + t * 0.46 + 0.14);
       reason = "Local Visual + OCR Match";
+    } else if (v >= 0.22 && t > 0) {
+      combined = Math.min(0.99, v * 0.52 + t * 0.48 + 0.12);
+      reason = "Local Visual + OCR Match";
+    } else if (zncc !== undefined && zncc < 0.28 && t >= 0.35) {
+      // Visual contradiction penalty: OCR matched name/number, but the artwork clearly doesn't match!
+      combined = t * 0.62;
+      reason = "Local OCR Match";
     } else if (v >= 0.42) {
       combined = v * 0.92;
       reason = "Local Visual Fingerprint";
     } else if (t >= 0.35) {
-      combined = t * 0.85;
+      combined = t * 0.82;
       reason = "Local OCR Match";
     } else {
       continue;

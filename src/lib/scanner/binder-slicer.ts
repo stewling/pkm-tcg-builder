@@ -70,8 +70,108 @@ export async function isPocketLikelyEmpty(cropBuffer: Buffer): Promise<boolean> 
 }
 
 /**
+ * Trims dark matte binder plastic seams around a single sliced pocket so corner cards
+ * (especially top-left #1 and bottom-right #9 affected by perspective / spine curve)
+ * align tightly to their real card borders before OCR & ZNCC matching.
+ */
+export async function trimBinderPocketToCard(
+  pocketBuffer: Buffer
+): Promise<Buffer> {
+  const meta = await sharp(pocketBuffer).metadata();
+  const W = meta.width || 300;
+  const H = meta.height || 420;
+
+  const sw = 72;
+  const sh = 100;
+  const { data } = await sharp(pocketBuffer)
+    .resize(sw, sh, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  // Identify card pixels vs dark low-saturation plastic binder seams
+  const isCardPixel = (x: number, y: number): boolean => {
+    const i = (y * sw + x) * 3;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    // Card borders (silver, yellow, gold, or colourful art) are brighter or more saturated than dark binder pockets
+    return lum >= 74 || sat >= 32;
+  };
+
+  const rowCardFrac = new Array<number>(sh).fill(0);
+  const colCardFrac = new Array<number>(sw).fill(0);
+  for (let y = 0; y < sh; y++) {
+    let hits = 0;
+    for (let x = 0; x < sw; x++) {
+      if (isCardPixel(x, y)) hits++;
+    }
+    rowCardFrac[y] = hits / sw;
+  }
+  for (let x = 0; x < sw; x++) {
+    let hits = 0;
+    for (let y = 0; y < sh; y++) {
+      if (isCardPixel(x, y)) hits++;
+    }
+    colCardFrac[x] = hits / sh;
+  }
+
+  // Scan inward up to 18% from each side while the strip is mostly dark binder plastic
+  const maxTrimY = Math.floor(sh * 0.18);
+  const maxTrimX = Math.floor(sw * 0.18);
+  let top = 0;
+  let bottom = sh - 1;
+  let left = 0;
+  let right = sw - 1;
+
+  while (top < maxTrimY && rowCardFrac[top] < 0.42) top++;
+  while (bottom > sh - 1 - maxTrimY && rowCardFrac[bottom] < 0.42) bottom--;
+  while (left < maxTrimX && colCardFrac[left] < 0.42) left++;
+  while (right > sw - 1 - maxTrimX && colCardFrac[right] < 0.42) right--;
+
+  // Keep a tiny 1px buffer so card borders aren't over-trimmed
+  top = Math.max(0, top - 1);
+  bottom = Math.min(sh - 1, bottom + 1);
+  left = Math.max(0, left - 1);
+  right = Math.min(sw - 1, right + 1);
+
+  const cropX = Math.floor((left / sw) * W);
+  const cropY = Math.floor((top / sh) * H);
+  const cropW = Math.min(W - cropX, Math.ceil(((right - left + 1) / sw) * W));
+  const cropH = Math.min(H - cropY, Math.ceil(((bottom - top + 1) / sh) * H));
+
+  const aspect = cropW / Math.max(1, cropH);
+  if (
+    cropW >= W * 0.62 &&
+    cropH >= H * 0.62 &&
+    aspect >= 0.52 &&
+    aspect <= 0.92 &&
+    (cropW < W * 0.98 || cropH < H * 0.98)
+  ) {
+    return sharp(pocketBuffer)
+      .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
+      .toBuffer();
+  }
+
+  // Fallback: gentle 3% uniform inset
+  const padX = Math.floor(W * 0.03);
+  const padY = Math.floor(H * 0.03);
+  return sharp(pocketBuffer)
+    .extract({
+      left: padX,
+      top: padY,
+      width: Math.max(2, W - padX * 2),
+      height: Math.max(2, H - padY * 2),
+    })
+    .toBuffer();
+}
+
+/**
  * Slices an aligned binder-page photo into individual card crops (rows × cols),
- * applying a subtle inner margin inset so plastic binder seams aren't included in each card crop.
+ * using a slight outer bleed per pocket + per-pocket dark seam trimming so corner pockets
+ * (top-left #1 and bottom-right #9) stay dead-aligned even with perspective/spine curvature.
  */
 export async function sliceBinderPage(
   imageBuffer: Buffer,
@@ -85,39 +185,46 @@ export async function sliceBinderPage(
 
   const cellW = W / cols;
   const cellH = H / rows;
-  // 3% inner trim inside each cell removes dark binder pocket divider seams while keeping card titles intact
-  const padX = Math.floor(cellW * 0.03);
-  const padY = Math.floor(cellH * 0.03);
+  // 4% bleed overlap ensures slightly shifted corner cards aren't clipped before seam trimming
+  const bleedX = Math.floor(cellW * 0.04);
+  const bleedY = Math.floor(cellH * 0.04);
 
   const pockets: SlicedBinderPocket[] = [];
   let slotIndex = 0;
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const left = Math.max(0, Math.min(W - 2, Math.floor(c * cellW) + padX));
-      const top = Math.max(0, Math.min(H - 2, Math.floor(r * cellH) + padY));
-      const width = Math.max(
-        2,
-        Math.min(W - left, Math.floor(cellW) - padX * 2)
-      );
-      const height = Math.max(
-        2,
-        Math.min(H - top, Math.floor(cellH) - padY * 2)
-      );
+      const rawLeft = Math.max(0, Math.floor(c * cellW) - bleedX);
+      const rawTop = Math.max(0, Math.floor(r * cellH) - bleedY);
+      const rawRight = Math.min(W, Math.ceil((c + 1) * cellW) + bleedX);
+      const rawBottom = Math.min(H, Math.ceil((r + 1) * cellH) + bleedY);
+      const rawWidth = Math.max(2, rawRight - rawLeft);
+      const rawHeight = Math.max(2, rawBottom - rawTop);
 
-      const cropBuf = await sharp(rotated)
-        .extract({ left, top, width, height })
-        .sharpen({ sigma: 1.0 })
+      const rawPocketBuf = await sharp(rotated)
+        .extract({
+          left: rawLeft,
+          top: rawTop,
+          width: rawWidth,
+          height: rawHeight,
+        })
+        .toBuffer();
+
+      const isEmpty = await isPocketLikelyEmpty(rawPocketBuf);
+      const trimmedBuf = isEmpty
+        ? rawPocketBuf
+        : await trimBinderPocketToCard(rawPocketBuf);
+
+      // Edge-preserving unsharp mask recovers text/art sharpness on f/1.6 lens corners
+      const cropBuf = await sharp(trimmedBuf)
+        .sharpen({ sigma: 1.25, m1: 1.0, m2: 2.2 })
         .jpeg({ quality: 92 })
         .toBuffer();
 
-      const [isEmpty, previewBuf] = await Promise.all([
-        isPocketLikelyEmpty(cropBuf),
-        sharp(cropBuf)
-          .resize(320, 446, { fit: "cover" })
-          .jpeg({ quality: 84 })
-          .toBuffer(),
-      ]);
+      const previewBuf = await sharp(cropBuf)
+        .resize(320, 446, { fit: "cover" })
+        .jpeg({ quality: 84 })
+        .toBuffer();
 
       pockets.push({
         slotIndex,

@@ -33,6 +33,7 @@ const addCollectionSchema = z.object({
   isGraded: z.boolean().default(false),
   isFavorite: z.boolean().default(false),
   excludeFromDecks: z.boolean().default(false),
+  isPackPull: z.boolean().default(false),
   customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
@@ -53,6 +54,7 @@ const patchCollectionSchema = z.object({
   isGraded: z.boolean().optional(),
   isFavorite: z.boolean().optional(),
   excludeFromDecks: z.boolean().optional(),
+  isPackPull: z.boolean().optional(),
   customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
@@ -68,6 +70,7 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams;
   const q = (sp.get("q") ?? "").trim();
+  const cardIdFilter = (sp.get("cardId") ?? "").trim();
   const setId = (sp.get("setId") ?? "").trim();
   const gradedFilter = sp.get("graded"); // "true" | "false" | null
   const favoritesOnly = sp.get("favorites") === "true";
@@ -75,6 +78,7 @@ export async function GET(req: NextRequest) {
   const binderTag = (sp.get("binderTag") ?? "").trim();
 
   const conditions = [eq(collectionItems.userId, user.id)];
+  if (cardIdFilter) conditions.push(eq(collectionItems.cardId, cardIdFilter));
   if (setId) conditions.push(eq(cards.setId, setId));
   if (gradedFilter === "true") conditions.push(eq(collectionItems.isGraded, true));
   if (gradedFilter === "false") conditions.push(eq(collectionItems.isGraded, false));
@@ -108,6 +112,7 @@ export async function GET(req: NextRequest) {
       isGraded: collectionItems.isGraded,
       isFavorite: collectionItems.isFavorite,
       excludeFromDecks: collectionItems.excludeFromDecks,
+      isPackPull: collectionItems.isPackPull,
       gradingCompany: collectionItems.gradingCompany,
       gradeValue: collectionItems.gradeValue,
       quantity: collectionItems.quantity,
@@ -160,6 +165,7 @@ export async function GET(req: NextRequest) {
 
   let totalPaidPence = 0;
   let paidTrackedItems = 0;
+  let packPullCount = 0;
   let trackedMarketPence = 0;
 
   const mapped = rows.map((r) => {
@@ -170,6 +176,7 @@ export async function GET(req: NextRequest) {
 
     totalCards += r.quantity;
     if (r.isGraded) gradedSlabs += r.quantity;
+    if (r.isPackPull) packPullCount += r.quantity;
     if (isDeckExcluded) collectorOnlyCards += r.quantity;
     else playableCards += r.quantity;
     if (r.isFavorite) favoritesCount += 1;
@@ -182,7 +189,7 @@ export async function GET(req: NextRequest) {
         : null;
 
     const paidUnitGbp =
-      r.paidPence !== null && r.paidPence !== undefined
+      !r.isPackPull && r.paidPence !== null && r.paidPence !== undefined
         ? round2(r.paidPence / 100)
         : null;
     const paidTotalGbp =
@@ -192,7 +199,7 @@ export async function GET(req: NextRequest) {
         ? round2(totalAvgGbp - paidTotalGbp)
         : null;
 
-    if (r.paidPence !== null && r.paidPence !== undefined) {
+    if (!r.isPackPull && r.paidPence !== null && r.paidPence !== undefined) {
       totalPaidPence += r.paidPence * r.quantity;
       paidTrackedItems += r.quantity;
       if (totalAvgGbp !== null) {
@@ -246,6 +253,7 @@ export async function GET(req: NextRequest) {
 
   const isUnfiltered =
     !q &&
+    !cardIdFilter &&
     !setId &&
     !gradedFilter &&
     !favoritesOnly &&
@@ -333,6 +341,7 @@ export async function GET(req: NextRequest) {
         totalPaidGbp,
         trackedMarketGbp,
         paidTrackedItems,
+        packPullCount,
         gainLossGbp,
         gainLossPct,
       },
@@ -391,9 +400,9 @@ export async function POST(req: NextRequest) {
     validCustomColId = col.id;
   }
 
-  // Merge ungraded entries with matching (cardId, variant, condition, binderTag, customCollectionId, excludeFromDecks)
+  // Merge ungraded entries with matching (cardId, variant, condition, binderTag, customCollectionId, excludeFromDecks, isPackPull)
   const paidPenceVal =
-    data.paidGbp !== undefined && data.paidGbp !== null
+    !data.isPackPull && data.paidGbp !== undefined && data.paidGbp !== null
       ? Math.round(data.paidGbp * 100)
       : null;
 
@@ -409,6 +418,7 @@ export async function POST(req: NextRequest) {
           eq(collectionItems.condition, data.condition),
           eq(collectionItems.isGraded, false),
           eq(collectionItems.excludeFromDecks, data.excludeFromDecks),
+          eq(collectionItems.isPackPull, data.isPackPull),
           eq(collectionItems.binderTag, data.binderTag)
         )
       )
@@ -459,6 +469,7 @@ export async function POST(req: NextRequest) {
       isGraded: data.isGraded,
       isFavorite: data.isFavorite,
       excludeFromDecks: data.excludeFromDecks,
+      isPackPull: data.isPackPull,
       gradingCompany: data.isGraded ? (data.gradingCompany || "ACE") : null,
       gradeValue: data.isGraded ? (data.gradeValue || "10") : null,
       quantity: data.quantity,
@@ -529,6 +540,10 @@ export async function PATCH(req: NextRequest) {
     updates.excludeFromDecks = data.excludeFromDecks;
     if (data.excludeFromDecks) updates.forTradeQty = 0;
   }
+  if (data.isPackPull !== undefined) {
+    updates.isPackPull = data.isPackPull;
+    if (data.isPackPull) updates.paidPence = null;
+  }
   if (data.customCollectionId !== undefined) {
     if (data.customCollectionId === null) {
       updates.customCollectionId = null;
@@ -555,7 +570,7 @@ export async function PATCH(req: NextRequest) {
   if (data.gradingCompany !== undefined) updates.gradingCompany = data.gradingCompany;
   if (data.gradeValue !== undefined) updates.gradeValue = data.gradeValue;
   if (data.forTradeQty !== undefined) updates.forTradeQty = data.forTradeQty;
-  if (data.paidGbp !== undefined) {
+  if (data.paidGbp !== undefined && !data.isPackPull) {
     updates.paidPence =
       data.paidGbp === null ? null : Math.round(data.paidGbp * 100);
   }

@@ -7,7 +7,9 @@ import {
   FolderHeart,
   Heart,
   Lock,
+  PackageOpen,
   Plus,
+  Save,
   ShieldAlert,
   Star,
   X,
@@ -48,6 +50,23 @@ export interface ExplorerCard {
 
 let cachedIsAdmin: boolean | null = null;
 
+interface ExistingOwnedEntry {
+  id: string;
+  variant: string;
+  condition: string;
+  quantity: number;
+  isGraded: boolean;
+  isFavorite: boolean;
+  excludeFromDecks: boolean;
+  isPackPull: boolean;
+  customCollectionId: string | null;
+  gradingCompany: string | null;
+  gradeValue: string | null;
+  forTradeQty: number;
+  paidUnitGbp: number | null;
+  binderTag: string | null;
+}
+
 export function CardDetailModal({
   card,
   onClose,
@@ -57,6 +76,8 @@ export function CardDetailModal({
   onClose: () => void;
   onUpdated?: () => void;
 }) {
+  const [existingEntries, setExistingEntries] = useState<ExistingOwnedEntry[]>([]);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [variant, setVariant] = useState("normal");
   const [condition, setCondition] = useState("NM");
   const [quantityInput, setQuantityInput] = useState("1");
@@ -65,6 +86,7 @@ export function CardDetailModal({
     Math.min(99, Number.parseInt(quantityInput, 10) || 1)
   );
   const [paidGbpInput, setPaidGbpInput] = useState("");
+  const [isPackPull, setIsPackPull] = useState(false);
   const [isGraded, setIsGraded] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [excludeFromDecks, setExcludeFromDecks] = useState(false);
@@ -86,6 +108,45 @@ export function CardDetailModal({
   const [isAdmin, setIsAdmin] = useState<boolean>(Boolean(cachedIsAdmin));
   const [uploadingArt, setUploadingArt] = useState(false);
   const [artOverrideUrl, setArtOverrideUrl] = useState<string | null>(null);
+
+  const hydrateFromEntry = (entry: ExistingOwnedEntry) => {
+    setEditingEntryId(entry.id);
+    setVariant(entry.variant || "normal");
+    setCondition(entry.condition || "NM");
+    setQuantityInput(String(entry.quantity || 1));
+    setIsPackPull(Boolean(entry.isPackPull));
+    setPaidGbpInput(
+      !entry.isPackPull && entry.paidUnitGbp !== null && entry.paidUnitGbp !== undefined
+        ? String(entry.paidUnitGbp)
+        : ""
+    );
+    setIsGraded(Boolean(entry.isGraded));
+    setIsFavorite(Boolean(entry.isFavorite));
+    setExcludeFromDecks(Boolean(entry.excludeFromDecks));
+    setCustomCollectionId(entry.customCollectionId || "");
+    setGradingCompany(entry.gradingCompany || "ACE");
+    setGradeValue(entry.gradeValue || "10");
+    setForTradeInput(String(entry.forTradeQty || 0));
+    setBinderTag(entry.binderTag || "");
+  };
+
+  const resetToNewCopyForm = () => {
+    setEditingEntryId(null);
+    setVariant("normal");
+    setCondition("NM");
+    setQuantityInput("1");
+    setIsPackPull(false);
+    setPaidGbpInput("");
+    setIsGraded(false);
+    setIsFavorite(false);
+    setExcludeFromDecks(false);
+    setCustomCollectionId("");
+    setGradingCompany("ACE");
+    setGradeValue("10");
+    setForTradeInput("0");
+    setBinderTag("");
+    setFeedback(null);
+  };
 
   useEffect(() => {
     // Lock background page scroll (including iOS Safari & Android Chrome) while modal is open
@@ -124,6 +185,18 @@ export function CardDetailModal({
       .then((d) => d?.collections && setCustomCollections(d.collections))
       .catch(() => {});
 
+    // Load user's saved collection entries for this card so Favourite, Collector Only, Paid £, Pack Pull, etc. stay synced!
+    fetch(`/api/collection?cardId=${encodeURIComponent(card.id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const list: ExistingOwnedEntry[] = d?.items ?? [];
+        setExistingEntries(list);
+        if (list.length > 0) {
+          hydrateFromEntry(list[0]);
+        }
+      })
+      .catch(() => {});
+
     if (cachedIsAdmin === null) {
       fetch("/api/auth/me")
         .then((r) => (r.ok ? r.json() : null))
@@ -134,7 +207,7 @@ export function CardDetailModal({
         })
         .catch(() => {});
     }
-  }, []);
+  }, [card.id]);
 
   const uploadAdminArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -177,44 +250,85 @@ export function CardDetailModal({
   const effectiveDeckExcluded =
     isGraded || excludeFromDecks || Boolean(selectedCol?.excludeFromDecks);
 
-  const addToCollection = async () => {
+  const saveOrAddCollection = async (forceAddNew = false) => {
     setSaving(true);
     setFeedback(null);
     try {
-      const parsedPaid = paidGbpInput.trim()
-        ? Number.parseFloat(paidGbpInput.trim())
-        : null;
+      const parsedPaid =
+        !isPackPull && paidGbpInput.trim()
+          ? Number.parseFloat(paidGbpInput.trim())
+          : null;
+      const validPaidGbp =
+        parsedPaid !== null && Number.isFinite(parsedPaid) && parsedPaid >= 0
+          ? Math.round(parsedPaid * 100) / 100
+          : null;
+
+      const isUpdating = Boolean(editingEntryId) && !forceAddNew;
+
       const res = await fetch("/api/collection", {
-        method: "POST",
+        method: isUpdating ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cardId: card.id,
-          variant,
-          condition,
-          isGraded,
-          isFavorite,
-          excludeFromDecks,
-          customCollectionId: customCollectionId || null,
-          gradingCompany: isGraded ? gradingCompany : null,
-          gradeValue: isGraded ? gradeValue : null,
-          quantity: parsedQty,
-          forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
-          paidGbp:
-            parsedPaid !== null && Number.isFinite(parsedPaid) && parsedPaid >= 0
-              ? Math.round(parsedPaid * 100) / 100
-              : null,
-          binderTag,
-        }),
+        body: JSON.stringify(
+          isUpdating
+            ? {
+                id: editingEntryId,
+                variant,
+                condition,
+                isGraded,
+                isFavorite,
+                excludeFromDecks,
+                isPackPull,
+                customCollectionId: customCollectionId || null,
+                gradingCompany: isGraded ? gradingCompany : null,
+                gradeValue: isGraded ? gradeValue : null,
+                quantity: parsedQty,
+                forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
+                paidGbp: isPackPull ? null : validPaidGbp,
+                binderTag,
+              }
+            : {
+                cardId: card.id,
+                variant,
+                condition,
+                isGraded,
+                isFavorite,
+                excludeFromDecks,
+                isPackPull,
+                customCollectionId: customCollectionId || null,
+                gradingCompany: isGraded ? gradingCompany : null,
+                gradeValue: isGraded ? gradeValue : null,
+                quantity: parsedQty,
+                forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
+                paidGbp: isPackPull ? null : validPaidGbp,
+                binderTag,
+              }
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback(data.error ?? "Failed to add card");
+        setFeedback(data.error ?? "Failed to save card");
       } else {
         setFeedback(
-          isGraded
-            ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
-            : `Added ${parsedQty}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
+          isUpdating
+            ? `Saved changes for ${card.name}!`
+            : isGraded
+              ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
+              : `Added ${parsedQty}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
         );
+        // Refresh saved entries inside modal so pills & fields stay 100% synced
+        const fresh = await fetch(
+          `/api/collection?cardId=${encodeURIComponent(card.id)}`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (fresh?.items) {
+          setExistingEntries(fresh.items);
+          const activeId = data.item?.id ?? editingEntryId;
+          const match = fresh.items.find(
+            (x: ExistingOwnedEntry) => x.id === activeId
+          );
+          if (match) hydrateFromEntry(match);
+        }
         onUpdated?.();
       }
     } finally {
@@ -400,8 +514,55 @@ export function CardDetailModal({
               className="p-3.5 rounded-2xl border space-y-3"
               style={{ backgroundColor: "var(--surface-2)" }}
             >
-              <div className="text-xs font-bold uppercase tracking-wide">
-                Add to Collection
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold uppercase tracking-wide">
+                  {editingEntryId ? "In Your Collection (Edit)" : "Add to Collection"}
+                </div>
+                {existingEntries.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {existingEntries.map((entry, idx) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => {
+                          setFeedback(null);
+                          hydrateFromEntry(entry);
+                        }}
+                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold border capitalize"
+                        style={
+                          editingEntryId === entry.id
+                            ? {
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                                borderColor: "var(--accent)",
+                              }
+                            : { backgroundColor: "var(--surface)" }
+                        }
+                      >
+                        {entry.isGraded
+                          ? `${entry.gradingCompany} ${entry.gradeValue}`
+                          : `${entry.variant} ×${entry.quantity}`}
+                        {existingEntries.length > 1 ? ` #${idx + 1}` : ""}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={resetToNewCopyForm}
+                      className="px-2 py-0.5 rounded-lg text-[10px] font-bold border"
+                      style={
+                        editingEntryId === null
+                          ? {
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                              borderColor: "var(--accent)",
+                            }
+                          : { backgroundColor: "var(--surface)" }
+                      }
+                    >
+                      + New Copy
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -465,23 +626,44 @@ export function CardDetailModal({
                 </div>
               </div>
 
-              <div>
-                <label className="text-[11px] opacity-75">
-                  Optional Purchase Price Paid (£ GBP each — tracks Gain/Loss)
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isPackPull}
+                    onChange={(e) => {
+                      const pulled = e.target.checked;
+                      setIsPackPull(pulled);
+                      if (pulled) setPaidGbpInput("");
+                    }}
+                    className="w-4 h-4 accent-current"
+                  />
+                  <PackageOpen className="w-4 h-4" />
+                  <span className="font-medium">
+                    Booster Pack Pull (not purchased as a single)
+                  </span>
                 </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="Optional e.g. 12.50"
-                  value={paidGbpInput}
-                  onChange={(e) => {
-                    const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-                    if ((cleaned.match(/\./g) ?? []).length <= 1) {
-                      setPaidGbpInput(cleaned);
-                    }
-                  }}
-                  className="input-field text-xs mt-0.5"
-                />
+
+                {!isPackPull && (
+                  <div>
+                    <label className="text-[11px] opacity-75">
+                      Optional Purchase Price Paid (£ GBP each — tracks Gain/Loss)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Optional e.g. 12.50"
+                      value={paidGbpInput}
+                      onChange={(e) => {
+                        const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                        if ((cleaned.match(/\./g) ?? []).length <= 1) {
+                          setPaidGbpInput(cleaned);
+                        }
+                      }}
+                      className="input-field text-xs mt-0.5"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Optional Custom Collection + Favourite + Collector-Only Lock */}
@@ -611,12 +793,22 @@ export function CardDetailModal({
 
               <div className="flex gap-2 pt-1">
                 <button
-                  onClick={addToCollection}
+                  onClick={() => saveOrAddCollection(false)}
                   disabled={saving}
                   className="btn-primary flex-1 flex items-center justify-center gap-1.5 text-sm"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>{saving ? "Adding..." : "Add to Collection"}</span>
+                  {editingEntryId ? (
+                    <Save className="w-4 h-4" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                  <span>
+                    {saving
+                      ? "Saving..."
+                      : editingEntryId
+                        ? "Save Changes"
+                        : "Add to Collection"}
+                  </span>
                 </button>
                 <button
                   onClick={toggleWishlist}

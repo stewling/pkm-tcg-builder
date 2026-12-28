@@ -243,6 +243,7 @@ export const collectionItems = pgTable(
     isGraded: boolean("is_graded").notNull().default(false),
     isFavorite: boolean("is_favorite").notNull().default(false),
     excludeFromDecks: boolean("exclude_from_decks").notNull().default(false),
+    isPackPull: boolean("is_pack_pull").notNull().default(false),
     gradingCompany: text("grading_company"), // ACE | PSA | CGC | BGS | Other
     gradeValue: text("grade_value"), // e.g., 10, 9.5, 9
     quantity: integer("quantity").notNull().default(1),

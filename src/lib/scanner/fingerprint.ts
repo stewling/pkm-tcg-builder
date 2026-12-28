@@ -6,6 +6,138 @@ export interface VisualFingerprint {
   colorHistogram: number[]; // 24-bin normalized RGB histogram (8 bins per channel)
 }
 
+export interface ThumbPatch {
+  width: number;
+  height: number;
+  rgb: Uint8Array;
+}
+
+const PATCH_W = 32;
+const PATCH_H = 44;
+
+/**
+ * Extracts a compact 32x44 RGB patch for glare-invariant Zero-Mean Normalized
+ * Cross-Correlation (ZNCC) template matching against locally cached card artwork.
+ */
+export async function computeThumbPatch(
+  imageBuffer: Buffer
+): Promise<ThumbPatch> {
+  const { data } = await sharp(imageBuffer)
+    .rotate()
+    .resize(PATCH_W, PATCH_H, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  return {
+    width: PATCH_W,
+    height: PATCH_H,
+    rgb: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+  };
+}
+
+/**
+ * Computes Zero-Mean Normalized Cross-Correlation (ZNCC) on a rectangular ROI
+ * with optional pixel shift (dx, dy) on the probe image.
+ * ZNCC is mathematically invariant to linear brightness/contrast wash (e.g. glossy sleeve glare).
+ */
+function regionZncc(
+  probe: ThumbPatch,
+  cand: ThumbPatch,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  dx: number,
+  dy: number
+): number {
+  const w = probe.width;
+  const h = probe.height;
+  const pRgb = probe.rgb;
+  const cRgb = cand.rgb;
+
+  let sumP = 0;
+  let sumC = 0;
+  let count = 0;
+
+  for (let y = y0; y < y1; y++) {
+    const py = y + dy;
+    if (py < 0 || py >= h) continue;
+    for (let x = x0; x < x1; x++) {
+      const px = x + dx;
+      if (px < 0 || px >= w) continue;
+      const pi = (py * w + px) * 3;
+      const ci = (y * w + x) * 3;
+      sumP += pRgb[pi] + pRgb[pi + 1] + pRgb[pi + 2];
+      sumC += cRgb[ci] + cRgb[ci + 1] + cRgb[ci + 2];
+      count += 3;
+    }
+  }
+  if (count < 30) return 0;
+
+  const meanP = sumP / count;
+  const meanC = sumC / count;
+
+  let num = 0;
+  let varP = 0;
+  let varC = 0;
+
+  for (let y = y0; y < y1; y++) {
+    const py = y + dy;
+    if (py < 0 || py >= h) continue;
+    for (let x = x0; x < x1; x++) {
+      const px = x + dx;
+      if (px < 0 || px >= w) continue;
+      const pi = (py * w + px) * 3;
+      const ci = (y * w + x) * 3;
+      for (let ch = 0; ch < 3; ch++) {
+        const dp = pRgb[pi + ch] - meanP;
+        const dc = cRgb[ci + ch] - meanC;
+        num += dp * dc;
+        varP += dp * dp;
+        varC += dc * dc;
+      }
+    }
+  }
+
+  const denom = Math.sqrt(varP * varC);
+  if (denom < 1e-6) return 0;
+  return Math.max(0, Math.min(1, num / denom));
+}
+
+/**
+ * Compares a live camera card crop against a locally cached UK card thumbnail using
+ * shift-tolerant ZNCC across BOTH the full card (border colour, stamps, layout) and
+ * the illustration window. Invariant to glossy sleeve glare & exposure changes.
+ */
+export function scoreThumbTemplateMatch(
+  probe: ThumbPatch,
+  candidate: ThumbPatch
+): number {
+  let best = 0;
+  // Test small framing shifts to handle slight sleeve/binder crop offsets
+  const shifts: Array<[number, number]> = [
+    [0, 0],
+    [0, -2],
+    [0, 2],
+    [-1, 0],
+    [1, 0],
+    [-1, -1],
+    [1, 1],
+  ];
+
+  for (const [dx, dy] of shifts) {
+    // Full card ROI (inset 1px from outer edge to ignore binder seam fringes)
+    const fullCorr = regionZncc(probe, candidate, 1, 1, PATCH_W - 1, PATCH_H - 1, dx, dy);
+    // Illustration window ROI (~x: 9%-91%, y: 11%-52%)
+    const artCorr = regionZncc(probe, candidate, 3, 5, 29, 23, dx, dy);
+    const score = fullCorr * 0.45 + artCorr * 0.55;
+    if (score > best) best = score;
+  }
+
+  return Math.max(0, Math.min(1, best));
+}
+
 /**
  * Computes a 64-bit difference/perceptual hash (dHash 9x8 grayscale gradient) -> 16 hex chars.
  * Fast, rotation-tolerant to slight tilts, and lighting-normalized.

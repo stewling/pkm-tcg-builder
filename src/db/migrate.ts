@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS collection_items (
   is_graded BOOLEAN NOT NULL DEFAULT FALSE,
   is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
   exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE,
+  is_pack_pull BOOLEAN NOT NULL DEFAULT FALSE,
   grading_company TEXT,
   grade_value TEXT,
   quantity INTEGER NOT NULL DEFAULT 1,
@@ -137,6 +138,7 @@ CREATE TABLE IF NOT EXISTS collection_items (
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_pack_pull BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS paid_pence INTEGER;
 CREATE INDEX IF NOT EXISTS collection_user_id_idx ON collection_items(user_id);
 CREATE INDEX IF NOT EXISTS collection_user_card_idx ON collection_items(user_id, card_id);

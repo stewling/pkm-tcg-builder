@@ -27,6 +27,10 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { formatGbp } from "@/lib/pricing";
+import {
+  PreGradePanel,
+  type PreGradeResponseData,
+} from "@/components/PreGradePanel";
 
 interface ScanCandidate {
   cardId: string;
@@ -190,7 +194,9 @@ export default function ScannerPage() {
   const autoScanBusyRef = useRef<boolean>(false);
 
   // Mode: starts in Single Card mode with Continuous Auto-Scan enabled by default
-  const [scanMode, setScanMode] = useState<"single" | "binder">("single");
+  const [scanMode, setScanMode] = useState<"single" | "binder" | "pregrade">(
+    "single"
+  );
   const [autoScanEnabled, setAutoScanEnabled] = useState(true);
   const [turboAutoAdd, setTurboAutoAdd] = useState(false);
   const [autoStatus, setAutoStatus] = useState<
@@ -260,6 +266,15 @@ export default function ScannerPage() {
   const [binderSaving, setBinderSaving] = useState(false);
   const [binderMsg, setBinderMsg] = useState<string | null>(null);
 
+  // Pre-Grading Checker state (rough centering, whitening & UK ROI tool)
+  const [preGradeSide, setPreGradeSide] = useState<"front" | "back">("front");
+  const [preGradeFrontBlob, setPreGradeFrontBlob] = useState<Blob | null>(null);
+  const [preGradeBackBlob, setPreGradeBackBlob] = useState<Blob | null>(null);
+  const [preGradeScanning, setPreGradeScanning] = useState(false);
+  const [preGradeError, setPreGradeError] = useState<string | null>(null);
+  const [preGradeResult, setPreGradeResult] =
+    useState<PreGradeResponseData | null>(null);
+
   useEffect(() => {
     fetch("/api/custom-collections")
       .then((r) => (r.ok ? r.json() : null))
@@ -327,7 +342,10 @@ export default function ScannerPage() {
    * phone sensors stay comfortably inside their sharp minimum focus distance!
    */
   const startCamera = useCallback(
-    async (explicitDeviceId?: string, modeForZoom: "single" | "binder" = "single") => {
+    async (
+      explicitDeviceId?: string,
+      modeForZoom: "single" | "binder" | "pregrade" = "single"
+    ) => {
       if (
         typeof navigator === "undefined" ||
         !navigator.mediaDevices?.getUserMedia
@@ -417,15 +435,25 @@ export default function ScannerPage() {
 
           const caps = (track.getCapabilities?.() ??
             {}) as ExtendedTrackCapabilities;
-          const adv: MediaTrackConstraintSet[] = [];
-          if (caps.focusMode?.includes("continuous")) {
-            adv.push({ focusMode: "continuous" } as MediaTrackConstraintSet);
-          }
-          if (caps.exposureMode?.includes("continuous")) {
-            adv.push({ exposureMode: "continuous" } as MediaTrackConstraintSet);
-          }
           setTorchSupported(Boolean(caps.torch));
           setTorchOn(false);
+
+          // Apply hardware constraints individually so Android Chrome never drops zoom
+          // if exposureMode or focusMode is partially unsupported on a given lens.
+          if (caps.focusMode?.includes("continuous")) {
+            await track
+              .applyConstraints({
+                advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+          }
+          if (caps.exposureMode?.includes("continuous")) {
+            await track
+              .applyConstraints({
+                advanced: [{ exposureMode: "continuous" } as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+          }
 
           if (caps.zoom && caps.zoom.max > caps.zoom.min) {
             const maxZoom = Math.min(4, caps.zoom.max);
@@ -435,20 +463,24 @@ export default function ScannerPage() {
               step: caps.zoom.step || 0.1,
             };
             setZoomRange(range);
-            // Default to ~1.8x zoom in Single Card mode so large flagship sensors focus sharply from ~25cm!
+            // Default to ~1.8x zoom in Single Card mode (keeps flagship f/1.6 sensors inside sharp focus distance)
+            // and 1.5x in Binder mode (reduces corner softness / edge distortion on top-left & bottom-right pockets!)
             const idealZoom =
-              modeForZoom === "single"
-                ? Math.min(maxZoom, Math.max(range.min, 1.8))
-                : range.min;
-            adv.push({ zoom: idealZoom } as MediaTrackConstraintSet);
-            setZoomValue(Math.round(idealZoom * 10) / 10);
+              modeForZoom === "binder"
+                ? Math.min(maxZoom, Math.max(range.min, 1.4))
+                : Math.min(maxZoom, Math.max(range.min, 1.8));
+            await track
+              .applyConstraints({
+                advanced: [{ zoom: idealZoom } as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+            const appliedZoom =
+              (track.getSettings?.() as { zoom?: number } | undefined)?.zoom ??
+              idealZoom;
+            setZoomValue(Math.round(appliedZoom * 10) / 10);
           } else {
             setZoomRange(null);
             setZoomValue(1);
-          }
-
-          if (adv.length > 0) {
-            await track.applyConstraints({ advanced: adv }).catch(() => {});
           }
         }
 
@@ -949,7 +981,7 @@ export default function ScannerPage() {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const blob = await compressUploadedImage(img, 2200);
+      const blob = await compressUploadedImage(img, 2600);
       URL.revokeObjectURL(url);
       if (!blob) return;
       await submitBinderScan(blob);
@@ -1062,6 +1094,91 @@ export default function ScannerPage() {
     }
   };
 
+  // --- Pre-Grading Checker Handlers ---
+  const submitPreGrade = async (
+    frontBlob: Blob,
+    backBlob: Blob | null,
+    skipAutoCrop = false
+  ) => {
+    setPreGradeScanning(true);
+    setPreGradeError(null);
+    try {
+      const form = new FormData();
+      form.append("frontImage", frontBlob, "front.jpg");
+      if (backBlob) form.append("backImage", backBlob, "back.jpg");
+      if (skipAutoCrop) form.append("skipAutoCrop", "true");
+
+      const res = await fetch("/api/scan/pregrade", {
+        method: "POST",
+        body: form,
+      });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setPreGradeError(data.error ?? "Failed to analyze card.");
+        return;
+      }
+      playScanChime();
+      setPreGradeResult(data as PreGradeResponseData);
+    } finally {
+      setPreGradeScanning(false);
+    }
+  };
+
+  const handlePreGradeCapture = async () => {
+    const blob = await captureLiveVideoCrop(900, 1256);
+    if (!blob) return;
+    if (preGradeSide === "front") {
+      setPreGradeFrontBlob(blob);
+      await submitPreGrade(blob, preGradeBackBlob, true);
+    } else {
+      setPreGradeBackBlob(blob);
+      if (preGradeFrontBlob) {
+        await submitPreGrade(preGradeFrontBlob, blob, true);
+      } else {
+        setPreGradeSide("front");
+      }
+    }
+  };
+
+  const handlePreGradeUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = async () => {
+      const blob = await compressUploadedImage(img, 1600);
+      URL.revokeObjectURL(url);
+      if (!blob) return;
+      if (preGradeSide === "front") {
+        setPreGradeFrontBlob(blob);
+        await submitPreGrade(blob, preGradeBackBlob, false);
+      } else {
+        setPreGradeBackBlob(blob);
+        if (preGradeFrontBlob) {
+          await submitPreGrade(preGradeFrontBlob, blob, false);
+        } else {
+          setPreGradeSide("front");
+        }
+      }
+    };
+    img.src = url;
+    e.target.value = "";
+  };
+
+  const resetPreGrade = () => {
+    setPreGradeFrontBlob(null);
+    setPreGradeBackBlob(null);
+    setPreGradeResult(null);
+    setPreGradeError(null);
+    setPreGradeSide("front");
+  };
+
   const activeLayoutMeta = LAYOUT_META[binderLayout];
   const overlayCandidate =
     liveOverlay?.result.candidates[liveOverlay.candidateIdx] ?? null;
@@ -1115,7 +1232,9 @@ export default function ScannerPage() {
               setLiveOverlay(null);
               resetForNextScan();
               if (zoomRange) {
-                applyCameraZoom(zoomRange.min);
+                applyCameraZoom(
+                  Math.min(zoomRange.max, Math.max(zoomRange.min, 1.4))
+                );
               }
             }}
             className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
@@ -1128,6 +1247,32 @@ export default function ScannerPage() {
           >
             <Grid3X3 className="w-3.5 h-3.5" />
             <span>Binder Page</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScanMode("pregrade");
+              setAutoScanEnabled(false);
+              setLiveOverlay(null);
+              setBinderSlots([]);
+              setBinderSummary(null);
+              resetForNextScan();
+              if (zoomRange) {
+                applyCameraZoom(
+                  Math.min(zoomRange.max, Math.max(zoomRange.min, 1.8))
+                );
+              }
+            }}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor:
+                scanMode === "pregrade" ? "var(--accent)" : "transparent",
+              color:
+                scanMode === "pregrade" ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            <Award className="w-3.5 h-3.5" />
+            <span>Pre-Grade</span>
           </button>
         </div>
       </div>
@@ -1195,7 +1340,7 @@ export default function ScannerPage() {
             </label>
           )}
         </div>
-      ) : (
+      ) : scanMode === "binder" ? (
         <div className="card-surface p-3 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">Binder Sheet Layout:</span>
@@ -1222,7 +1367,55 @@ export default function ScannerPage() {
             </div>
           </div>
           <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            For sharpest 9-pocket results, align the 9 pockets tightly inside the numbered boxes or tap <strong>Upload Binder Photo</strong> to snap with your phone&apos;s native full-MP camera app.
+            Tip for sharp top-left &amp; bottom-right corners: flagship wide lenses soften at the edges up close — step back slightly at <strong>1.5×–2× Zoom</strong>, hold the phone flat parallel to the page, or tap <strong>Native Camera / Upload</strong> for full-MP corner-to-corner focus.
+          </p>
+        </div>
+      ) : (
+        <div className="card-surface p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold flex items-center gap-1.5">
+              <Award className="w-4 h-4" style={{ color: "var(--accent)" }} />
+              <span>Rough Pre-Grading Check</span>
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPreGradeSide("front")}
+                className="px-2.5 py-1 rounded-lg border font-semibold inline-flex items-center gap-1"
+                style={
+                  preGradeSide === "front"
+                    ? {
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                        borderColor: "var(--accent)",
+                      }
+                    : { backgroundColor: "var(--surface-2)" }
+                }
+              >
+                {preGradeFrontBlob && <Check className="w-3 h-3" />}
+                <span>1. Front</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreGradeSide("back")}
+                className="px-2.5 py-1 rounded-lg border font-semibold inline-flex items-center gap-1"
+                style={
+                  preGradeSide === "back"
+                    ? {
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                        borderColor: "var(--accent)",
+                      }
+                    : { backgroundColor: "var(--surface-2)" }
+                }
+              >
+                {preGradeBackBlob && <Check className="w-3 h-3" />}
+                <span>2. Back (Optional)</span>
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            Checks rough <strong>centering</strong>, <strong>edge/corner whitening</strong>, and <strong>UK grading ROI</strong> (ACE/PSA/CGC). Place card flat out of its sleeve on a dark surface — scan the <strong>Back</strong> too for much clearer whitening detection.
           </p>
         </div>
       )}
@@ -1301,34 +1494,42 @@ export default function ScannerPage() {
           )}
 
           {/* Status Pill Positioned ABOVE the Card Frame (never blocks card title!) */}
-          {!previewUrl && scanMode === "single" && !liveOverlay && (
-            <div className="pointer-events-none absolute top-11 inset-x-0 flex justify-center z-10">
-              <span
-                className="text-[11px] font-bold px-3 py-1 rounded-full shadow"
-                style={{
-                  backgroundColor:
-                    autoStatus === "blurry"
-                      ? "rgba(239,68,68,0.9)"
-                      : autoStatus === "matched"
-                        ? "rgba(16,185,129,0.92)"
-                        : "rgba(0,0,0,0.78)",
-                  color: "#ffffff",
-                }}
-              >
-                {autoScanEnabled
-                  ? autoStatus === "blurry"
-                    ? "Blurry — move back slightly or increase Zoom"
-                    : autoStatus === "scanning"
-                      ? "Matching card..."
-                      : autoStatus === "steady"
-                        ? "Sharp & steady..."
-                        : autoStatus === "matched"
-                          ? "Matched!"
-                          : "Auto-Scan ON · Hold card inside frame"
-                  : "Align card inside frame · Tap screen to focus"}
-              </span>
-            </div>
-          )}
+          {!previewUrl &&
+            (scanMode === "single" || scanMode === "pregrade") &&
+            !liveOverlay && (
+              <div className="pointer-events-none absolute top-11 inset-x-0 flex justify-center z-10">
+                <span
+                  className="text-[11px] font-bold px-3 py-1 rounded-full shadow"
+                  style={{
+                    backgroundColor:
+                      scanMode === "pregrade"
+                        ? "rgba(0,0,0,0.8)"
+                        : autoStatus === "blurry"
+                          ? "rgba(239,68,68,0.9)"
+                          : autoStatus === "matched"
+                            ? "rgba(16,185,129,0.92)"
+                            : "rgba(0,0,0,0.78)",
+                    color: "#ffffff",
+                  }}
+                >
+                  {scanMode === "pregrade"
+                    ? preGradeSide === "front"
+                      ? "Step 1: Align card FRONT flat inside frame"
+                      : "Step 2: Align card BACK flat inside frame (whitening check)"
+                    : autoScanEnabled
+                      ? autoStatus === "blurry"
+                        ? "Blurry — move back slightly or increase Zoom"
+                        : autoStatus === "scanning"
+                          ? "Matching card..."
+                          : autoStatus === "steady"
+                            ? "Sharp & steady..."
+                            : autoStatus === "matched"
+                              ? "Matched!"
+                              : "Auto-Scan ON · Hold card inside frame"
+                      : "Align card inside frame · Tap screen to focus"}
+                </span>
+              </div>
+            )}
 
           {/* Focus Tap Pulse Reticle */}
           {focusPulse && (
@@ -1340,19 +1541,21 @@ export default function ScannerPage() {
           {/* Single-Card Alignment Guide OR Binder Page Grid Guide */}
           {!previewUrl && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center pt-10 pb-4 px-4">
-              {scanMode === "single" ? (
+              {scanMode === "single" || scanMode === "pregrade" ? (
                 <div
                   ref={guideRef}
                   className="aspect-[63/88] h-[84%] max-w-[82%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors"
                   style={{
                     borderColor:
-                      autoStatus === "matched"
-                        ? "var(--success)"
-                        : autoStatus === "blurry"
-                          ? "var(--danger)"
-                          : autoStatus === "steady" || autoStatus === "scanning"
-                            ? "#facc15"
-                            : "var(--accent)",
+                      scanMode === "pregrade"
+                        ? "#22d3ee"
+                        : autoStatus === "matched"
+                          ? "var(--success)"
+                          : autoStatus === "blurry"
+                            ? "var(--danger)"
+                            : autoStatus === "steady" || autoStatus === "scanning"
+                              ? "#facc15"
+                              : "var(--accent)",
                   }}
                 />
               ) : (
@@ -1576,7 +1779,7 @@ export default function ScannerPage() {
               aria-label="Camera Zoom"
             />
             <div className="flex gap-1 shrink-0">
-              {[1, 2, 3]
+              {[1, 1.5, 2, 3]
                 .filter((z) => z >= zoomRange.min && z <= zoomRange.max)
                 .map((z) => (
                   <button
@@ -1585,7 +1788,7 @@ export default function ScannerPage() {
                     onClick={() => applyCameraZoom(z)}
                     className="px-2 py-0.5 rounded text-[10px] font-bold border"
                     style={
-                      Math.abs(zoomValue - z) < 0.2
+                      Math.abs(zoomValue - z) < 0.18
                         ? {
                             backgroundColor: "var(--accent)",
                             color: "var(--accent-fg)",
@@ -1643,7 +1846,7 @@ export default function ScannerPage() {
                 />
               </label>
             </div>
-          ) : (
+          ) : scanMode === "binder" ? (
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={handleBinderCapture}
@@ -1670,10 +1873,43 @@ export default function ScannerPage() {
                 />
               </label>
             </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                onClick={handlePreGradeCapture}
+                disabled={!cameraReady || preGradeScanning}
+                className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
+              >
+                <Award className="w-4 h-4" />
+                <span>
+                  {preGradeScanning
+                    ? "Analyzing Card..."
+                    : preGradeSide === "front"
+                      ? "Check Front (HD)"
+                      : "Check Back (HD)"}
+                </span>
+              </button>
+
+              <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
+                <Upload className="w-4 h-4" />
+                <span>
+                  {preGradeSide === "front"
+                    ? "Upload Front"
+                    : "Upload Back"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePreGradeUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
           )}
 
           {/* Optional destination Custom Collection + Collector-Only toggle */}
-          {customCollections.length > 0 && (
+          {scanMode !== "pregrade" && customCollections.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs pt-1 border-t">
               <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
                 <FolderHeart className="w-3.5 h-3.5 opacity-70 shrink-0" />
@@ -1704,6 +1940,28 @@ export default function ScannerPage() {
           )}
         </div>
       </div>
+
+      {/* PRE-GRADING CHECKER REPORT */}
+      {scanMode === "pregrade" && preGradeError && (
+        <div
+          className="card-surface p-3 text-xs font-semibold"
+          style={{ color: "var(--danger)" }}
+        >
+          {preGradeError}
+        </div>
+      )}
+
+      {scanMode === "pregrade" && preGradeResult && (
+        <PreGradePanel
+          key={`${preGradeResult.analysis.frontCroppedPreview.slice(-24)}-${preGradeResult.analysis.backCroppedPreview ? "back" : "front"}`}
+          data={preGradeResult}
+          onReset={resetPreGrade}
+          onAddBackPhoto={() => {
+            setPreGradeSide("back");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
 
       {/* BINDER PAGE REVIEW GRID */}
       {scanMode === "binder" && binderMsg && (

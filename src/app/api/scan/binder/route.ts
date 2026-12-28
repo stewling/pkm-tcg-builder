@@ -10,7 +10,7 @@ import {
   type ScanCandidateResult,
 } from "@/lib/scanner/matcher";
 
-const MAX_BINDER_UPLOAD_BYTES = 6 * 1024 * 1024; // 6 MB for full binder page photos
+const MAX_BINDER_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB for full-MP binder page photos
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 interface BinderSlotResponse {
@@ -105,10 +105,11 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      // Run full Visual + OCR on each pre-aligned pocket crop (skipAutoCrop preserves exact grid alignment)
+      // Run Visual + Header/Footer OCR + Cached-Thumb ZNCC on each seam-trimmed pocket crop
       const match = await matchSingleCardLocally(pocket.buffer, {
         skipAutoCrop: true,
         fastMode: false,
+        includeBodyOcr: false,
         limit: 3,
       });
 
