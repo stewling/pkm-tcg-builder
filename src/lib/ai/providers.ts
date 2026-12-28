@@ -31,11 +31,11 @@ export const AI_PROVIDER_CATALOG: AiProviderInfo[] = [
   },
   {
     id: "groq",
-    name: "Groq (Llama 4 Vision)",
+    name: "Groq (Fast Vision & Decks)",
     tier: "Free Tier",
     signupUrl: "https://console.groq.com/keys",
     placeholder: "gsk_...",
-    summary: "Ultra-fast free-tier Llama 4 Scout Vision card scanner & Llama 3.3 decks",
+    summary: "Ultra-fast free-tier Qwen Vision card scanner & GPT-OSS deck strategist (auto-discovers active models)",
   },
   {
     id: "openrouter",
@@ -43,7 +43,7 @@ export const AI_PROVIDER_CATALOG: AiProviderInfo[] = [
     tier: "Free Tier",
     signupUrl: "https://openrouter.ai/keys",
     placeholder: "sk-or-v1-...",
-    summary: "Access free vision models like Gemma 3 27B (:free) or any model via one key",
+    summary: "Access free vision models like Gemma 4 26B (:free) with automatic free-model rotation",
   },
   {
     id: "ollama",
@@ -106,15 +106,177 @@ export interface VisionCardExtraction {
 }
 
 export function extractJsonBlock(rawText: string): string {
-  const trimmed = rawText.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  // Strip <think>...</think> reasoning blocks emitted by Qwen / Nemotron / reasoning models
+  const withoutThink = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+  const fenced = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) return fenced[1].trim();
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
+  const firstBrace = withoutThink.indexOf("{");
+  const lastBrace = withoutThink.lastIndexOf("}");
   if (firstBrace >= 0 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
+    return withoutThink.slice(firstBrace, lastBrace + 1);
   }
-  return trimmed;
+  return withoutThink;
+}
+
+const OPENROUTER_FREE_VISION_FALLBACKS = [
+  "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+];
+
+const OPENROUTER_FREE_DECK_FALLBACKS = [
+  "google/gemma-4-26b-a4b-it:free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-lightning:free",
+];
+
+const GROQ_VISION_FALLBACKS = [
+  "qwen/qwen3.8-27b",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+];
+
+const GROQ_DECK_FALLBACKS = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+];
+
+let openRouterModelCache: {
+  fetchedAt: number;
+  vision: string[];
+  text: string[];
+} | null = null;
+
+async function discoverOpenRouterFreeModels(
+  mode: "vision" | "deck"
+): Promise<string[]> {
+  const now = Date.now();
+  if (openRouterModelCache && now - openRouterModelCache.fetchedAt < 3_600_000) {
+    return mode === "vision"
+      ? openRouterModelCache.vision
+      : openRouterModelCache.text;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const payload = (await res.json()) as {
+      data?: Array<{
+        id: string;
+        architecture?: { input_modalities?: string[]; modality?: string };
+      }>;
+    };
+    const freeModels = (payload.data ?? []).filter((m) =>
+      m.id.endsWith(":free")
+    );
+    const vision = freeModels
+      .filter(
+        (m) =>
+          (m.architecture?.input_modalities ?? []).includes("image") ||
+          (m.architecture?.modality ?? "").includes("image")
+      )
+      .map((m) => m.id);
+    const text = freeModels.map((m) => m.id);
+    openRouterModelCache = { fetchedAt: now, vision, text };
+    return mode === "vision" ? vision : text;
+  } catch {
+    return [];
+  }
+}
+
+let groqModelCache: { fetchedAt: number; ids: string[] } | null = null;
+
+async function discoverGroqActiveModels(
+  apiKey: string,
+  mode: "vision" | "deck"
+): Promise<string[]> {
+  const now = Date.now();
+  let ids: string[] = [];
+  if (groqModelCache && now - groqModelCache.fetchedAt < 3_600_000) {
+    ids = groqModelCache.ids;
+  } else {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      const res = await fetch("https://api.groq.com/openai/v1/models", {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const payload = (await res.json()) as {
+          data?: Array<{ id: string; active?: boolean }>;
+        };
+        ids = (payload.data ?? [])
+          .filter((m) => m.active !== false)
+          .map((m) => m.id);
+        groqModelCache = { fetchedAt: now, ids };
+      }
+    } catch {
+      return [];
+    }
+  }
+
+  // Exclude whisper/TTS/guard/embedding models
+  const chatIds = ids.filter(
+    (id) => !/whisper|tts|guard|embed|moderation|orpheus|playai/i.test(id)
+  );
+  if (mode === "vision") {
+    return chatIds.filter((id) =>
+      /vision|vl|scout|maverick|qwen3\.8|qwen3-vl|gemma-4|omni|multimodal|muse/i.test(
+        id
+      )
+    );
+  }
+  return chatIds.sort((a, b) => {
+    const score = (x: string) =>
+      /gpt-oss-120b|qwen3|llama-3\.3|llama-4/i.test(x) ? 0 : 1;
+    return score(a) - score(b);
+  });
+}
+
+async function getCandidateModelsForTarget(
+  target: ResolvedAiTarget,
+  mode: "vision" | "deck"
+): Promise<string[]> {
+  const primary = mode === "vision" ? target.visionModel : target.deckModel;
+  const list: string[] = [primary];
+
+  if (target.provider === "openrouter") {
+    const staticFallbacks =
+      mode === "vision"
+        ? OPENROUTER_FREE_VISION_FALLBACKS
+        : OPENROUTER_FREE_DECK_FALLBACKS;
+    for (const m of staticFallbacks) {
+      if (!list.includes(m)) list.push(m);
+    }
+    const live = await discoverOpenRouterFreeModels(mode);
+    for (const m of live) {
+      if (!list.includes(m)) list.push(m);
+    }
+    return list.slice(0, 4);
+  }
+
+  if (target.provider === "groq") {
+    const staticFallbacks =
+      mode === "vision" ? GROQ_VISION_FALLBACKS : GROQ_DECK_FALLBACKS;
+    for (const m of staticFallbacks) {
+      if (!list.includes(m)) list.push(m);
+    }
+    const live = await discoverGroqActiveModels(target.apiKey, mode);
+    for (const m of live) {
+      if (!list.includes(m)) list.push(m);
+    }
+    return list.slice(0, 3);
+  }
+
+  return list;
 }
 
 /**
@@ -321,12 +483,12 @@ async function callGeminiVision(
   }
 }
 
-async function callOpenAiCompatVision(
+async function callOpenAiCompatVisionSingleModel(
   imageBuffer: Buffer,
   mimeType: string,
-  target: ResolvedAiTarget
+  target: ResolvedAiTarget,
+  model: string
 ): Promise<AiJsonResult<VisionCardExtraction>> {
-  const model = target.visionModel;
   const endpoint = `${target.baseUrl}/chat/completions`;
   const dataUrl = `data:${mimeType};base64,${imageBuffer.toString("base64")}`;
 
@@ -349,7 +511,7 @@ async function callOpenAiCompatVision(
       body: JSON.stringify({
         model,
         temperature: 0.1,
-        max_tokens: 400,
+        max_tokens: 1024,
         messages: [
           {
             role: "user",
@@ -363,7 +525,9 @@ async function callOpenAiCompatVision(
     });
     clearTimeout(timer);
     const payload = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        message?: { content?: string | null; reasoning?: string | null };
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
       error?: { message?: string };
     };
@@ -377,8 +541,14 @@ async function callOpenAiCompatVision(
         error: payload.error?.message ?? `${target.label} HTTP ${res.status}`,
       };
     }
-    const text = payload.choices?.[0]?.message?.content ?? "";
-    const parsed = JSON.parse(extractJsonBlock(text)) as VisionCardExtraction;
+    const msg = payload.choices?.[0]?.message;
+    const rawContent = msg?.content || msg?.reasoning || "";
+    const parsed = JSON.parse(
+      extractJsonBlock(rawContent)
+    ) as VisionCardExtraction;
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("Empty JSON object");
+    }
     return {
       data: parsed,
       inputTokens: payload.usage?.prompt_tokens ?? 450,
@@ -393,9 +563,40 @@ async function callOpenAiCompatVision(
       outputTokens: 0,
       model,
       provider: target.provider,
-      error: String(err),
+      error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+async function callOpenAiCompatVision(
+  imageBuffer: Buffer,
+  mimeType: string,
+  target: ResolvedAiTarget
+): Promise<AiJsonResult<VisionCardExtraction>> {
+  const models = await getCandidateModelsForTarget(target, "vision");
+  let lastRes: AiJsonResult<VisionCardExtraction> = {
+    data: null,
+    inputTokens: 0,
+    outputTokens: 0,
+    model: target.visionModel,
+    provider: target.provider,
+    error: `${target.label} has no active vision model configured`,
+  };
+
+  for (const model of models) {
+    const res = await callOpenAiCompatVisionSingleModel(
+      imageBuffer,
+      mimeType,
+      target,
+      model
+    );
+    lastRes = res;
+    if (res.data) return res;
+    console.warn(
+      `[ai:vision] ${target.label} (${model}) failed: ${res.error ?? "no data"}`
+    );
+  }
+  return lastRes;
 }
 
 async function callAnthropicVision(
@@ -507,18 +708,25 @@ export async function extractCardWithVisionFallbackChain(
     error: "No AI provider configured",
   };
 
+  const errors: string[] = [];
+
   for (const target of targets) {
     const res = await extractCardWithVisionAi(imageBuffer, mimeType, target);
     lastResult = { ...res, providerLabel: target.label };
     if (res.data) {
       return lastResult;
     }
+    const conciseErr = (res.error ?? "no data").slice(0, 120);
+    errors.push(`${target.label}: ${conciseErr}`);
     console.warn(
-      `[ai:vision] ${target.label} (${target.visionModel}) failed: ${res.error ?? "no data"}`
+      `[ai:vision] ${target.label} (${res.model}) failed: ${res.error ?? "no data"}`
     );
   }
 
-  return lastResult;
+  return {
+    ...lastResult,
+    error: errors.join(" · ") || lastResult.error,
+  };
 }
 
 /**
@@ -674,7 +882,7 @@ async function generateSingleProviderJson<T>(
     }
   }
 
-  // OpenAI-compatible (Groq, OpenRouter, OpenAI, Ollama)
+  // OpenAI-compatible (Groq, OpenRouter, OpenAI, Ollama) with automatic live model fallback
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${target.apiKey}`,
@@ -684,54 +892,58 @@ async function generateSingleProviderJson<T>(
     headers["X-Title"] = "PKM TCG Builder";
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 35_000);
-    const res = await fetch(`${target.baseUrl}/chat/completions`, {
-      method: "POST",
-      signal: controller.signal,
-      headers,
-      body: JSON.stringify({
-        model,
-        temperature,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-    });
-    clearTimeout(timer);
-    const payload = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-      error?: { message?: string };
-    };
-    if (!res.ok) {
-      return {
-        data: null,
-        inputTokens: 0,
-        outputTokens: 0,
-        model,
-        provider: target.provider,
-        error: payload.error?.message ?? `${target.label} HTTP ${res.status}`,
+  const candidateModels = await getCandidateModelsForTarget(target, "deck");
+  let lastErr = `${target.label} returned no data`;
+  let lastModel = model;
+
+  for (const candModel of candidateModels) {
+    lastModel = candModel;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 35_000);
+      const res = await fetch(`${target.baseUrl}/chat/completions`, {
+        method: "POST",
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({
+          model: candModel,
+          temperature,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      });
+      clearTimeout(timer);
+      const payload = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
       };
+      if (!res.ok) {
+        lastErr =
+          payload.error?.message ?? `${target.label} HTTP ${res.status}`;
+        continue;
+      }
+      const text = payload.choices?.[0]?.message?.content ?? "";
+      return {
+        data: JSON.parse(extractJsonBlock(text)) as T,
+        inputTokens: payload.usage?.prompt_tokens ?? 1200,
+        outputTokens: payload.usage?.completion_tokens ?? 800,
+        model: candModel,
+        provider: target.provider,
+      };
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
     }
-    const text = payload.choices?.[0]?.message?.content ?? "";
-    return {
-      data: JSON.parse(extractJsonBlock(text)) as T,
-      inputTokens: payload.usage?.prompt_tokens ?? 1200,
-      outputTokens: payload.usage?.completion_tokens ?? 800,
-      model,
-      provider: target.provider,
-    };
-  } catch (err) {
-    return {
-      data: null,
-      inputTokens: 0,
-      outputTokens: 0,
-      model,
-      provider: target.provider,
-      error: String(err),
-    };
   }
+
+  return {
+    data: null,
+    inputTokens: 0,
+    outputTokens: 0,
+    model: lastModel,
+    provider: target.provider,
+    error: lastErr,
+  };
 }

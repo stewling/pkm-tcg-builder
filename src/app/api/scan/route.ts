@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import sharp from "sharp";
 import { db } from "@/db";
 import { cardFingerprints, cards, cardSets, scanCache } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
@@ -63,12 +64,15 @@ async function queryCandidatesFromTextHints(hints: {
   setHint?: string | null;
 }): Promise<Map<string, number>> {
   const textScores = new Map<string, number>();
-  const conditions = [];
+  const priorityConditions = [];
+  const broadConditions = [];
 
   if (hints.number) {
     const cleanNum = hints.number.replace(/^0+(?=\d)/, "");
-    conditions.push(eq(cards.localId, cleanNum));
-    conditions.push(eq(cards.localId, hints.number));
+    priorityConditions.push(eq(cards.localId, cleanNum));
+    priorityConditions.push(eq(cards.localId, hints.number));
+    broadConditions.push(eq(cards.localId, cleanNum));
+    broadConditions.push(eq(cards.localId, hints.number));
   }
 
   const nameTokens = (hints.name ?? "")
@@ -77,32 +81,77 @@ async function queryCandidatesFromTextHints(hints: {
     .filter((w) => w.length >= 4);
 
   if (hints.name && hints.name.length >= 3) {
-    conditions.push(ilike(cards.name, `%${hints.name}%`));
-    conditions.push(sql`similarity(${cards.name}, ${hints.name}) > 0.22`);
+    priorityConditions.push(ilike(cards.name, `%${hints.name}%`));
+    broadConditions.push(ilike(cards.name, `%${hints.name}%`));
+    broadConditions.push(sql`similarity(${cards.name}, ${hints.name}) > 0.25`);
+
+    // Multi-word AND match first (e.g. "Heat" + "Rotom" matches "Heat Rotom ex" instead of truncating behind 80 "Heatmor"/"Heatran" rows!)
+    if (nameTokens.length >= 2) {
+      const stems = nameTokens.slice(0, 3).map((tok) =>
+        tok.length >= 5 ? tok.slice(0, -1) : tok
+      );
+      priorityConditions.push(and(...stems.map((s) => ilike(cards.name, `%${s}%`))));
+      if (stems.length >= 2) {
+        // Also match the last 2 tokens in case OCR had a leading noise word
+        priorityConditions.push(
+          and(
+            ilike(cards.name, `%${stems[stems.length - 2]}%`),
+            ilike(cards.name, `%${stems[stems.length - 1]}%`)
+          )
+        );
+      }
+    }
+
+    // HP + token match (e.g. HP 190 + "Rotom" -> instantly finds Heat Rotom ex 190 HP)
+    if (hints.hp && nameTokens.length >= 1) {
+      const tokenOrs = nameTokens.slice(0, 4).map((tok) => {
+        const stem = tok.length >= 5 ? tok.slice(0, -1) : tok;
+        return ilike(cards.name, `%${stem}%`);
+      });
+      priorityConditions.push(and(eq(cards.hp, hints.hp), or(...tokenOrs)));
+    }
+
     for (const tok of nameTokens.slice(0, 3)) {
-      // Also trim 1 trailing OCR artifact char (e.g. "Rotome" -> "Rotom")
       const stem = tok.length >= 5 ? tok.slice(0, -1) : tok;
-      conditions.push(ilike(cards.name, `%${stem}%`));
+      broadConditions.push(ilike(cards.name, `%${stem}%`));
     }
   }
 
-  if (conditions.length === 0) return textScores;
+  if (broadConditions.length === 0) return textScores;
 
-  const matched = await db
-    .select({
-      id: cards.id,
-      name: cards.name,
-      localId: cards.localId,
-      hp: cards.hp,
-      setId: cards.setId,
-      setName: cardSets.name,
-      officialCount: cardSets.officialCount,
-      ptcgoCode: cardSets.ptcgoCode,
-    })
+  const selectFields = {
+    id: cards.id,
+    name: cards.name,
+    localId: cards.localId,
+    hp: cards.hp,
+    setId: cards.setId,
+    setName: cardSets.name,
+    officialCount: cardSets.officialCount,
+    ptcgoCode: cardSets.ptcgoCode,
+  };
+
+  const priorityRows =
+    priorityConditions.length > 0
+      ? await db
+          .select(selectFields)
+          .from(cards)
+          .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+          .where(or(...priorityConditions))
+          .limit(120)
+      : [];
+
+  const broadRows = await db
+    .select(selectFields)
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-    .where(or(...conditions))
-    .limit(80);
+    .where(or(...broadConditions))
+    .limit(120);
+
+  const deduped = new Map<string, (typeof priorityRows)[number]>();
+  for (const r of [...priorityRows, ...broadRows]) {
+    deduped.set(r.id, r);
+  }
+  const matched = Array.from(deduped.values());
 
   for (const row of matched) {
     let score = 0;
@@ -266,6 +315,13 @@ export async function POST(req: NextRequest) {
   const topLocalScore = sortedLocal[0]?.[1].score ?? 0;
   let usedTier: "local" | "ai_cached" | "ai_vision" = "local";
   let aiNotice: string | null = null;
+  let aiSummary: {
+    provider: string;
+    name: string | null;
+    number: string | null;
+    hp: number | null;
+    setHint: string | null;
+  } | null = null;
   let suggestedVariant = "normal";
   let searchPrefill = [localOcr.guessedName, localOcr.guessedNumber]
     .filter(Boolean)
@@ -296,20 +352,35 @@ export async function POST(req: NextRequest) {
           guard.reason ??
           "AI fallback unavailable — showing local server matches instead.";
       } else {
+        // Compress & normalize orientation to <=1024px JPEG (~90 KB) so every provider (including Groq's 4MB base64 cap) accepts it cleanly
+        const visionImageBuffer = await sharp(buffer)
+          .rotate()
+          .resize({
+            width: 1024,
+            height: 1024,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .jpeg({ quality: 84 })
+          .toBuffer()
+          .catch(() => buffer);
+
         const visionRes = await extractCardWithVisionFallbackChain(
-          buffer,
-          file.type,
+          visionImageBuffer,
+          "image/jpeg",
           guard.targets
         );
         visionProviderLabel = visionRes.providerLabel || "AI Vision";
-        await logAiUsage({
-          userId: user.id,
-          actionType: "scan",
-          model: `${visionRes.provider}:${visionRes.model}`,
-          usedPersonalKey: guard.usedPersonalKey,
-          inputTokens: visionRes.inputTokens,
-          outputTokens: visionRes.outputTokens,
-        });
+        if (visionRes.data || visionRes.inputTokens > 0) {
+          await logAiUsage({
+            userId: user.id,
+            actionType: "scan",
+            model: `${visionRes.provider}:${visionRes.model}`,
+            usedPersonalKey: guard.usedPersonalKey,
+            inputTokens: visionRes.inputTokens,
+            outputTokens: visionRes.outputTokens,
+          });
+        }
 
         if (visionRes.data) {
           aiExtract = visionRes.data;
@@ -323,13 +394,21 @@ export async function POST(req: NextRequest) {
             })
             .onConflictDoNothing();
         } else {
-          aiNotice =
-            "AI Vision could not read this photo clearly — showing local matches.";
+          aiNotice = visionRes.error
+            ? `AI Vision failed (${visionRes.error}) — showing local matches.`
+            : "AI Vision could not read this photo clearly — showing local matches.";
         }
       }
     }
 
     if (aiExtract) {
+      aiSummary = {
+        provider: visionProviderLabel,
+        name: aiExtract.cardName ?? null,
+        number: aiExtract.collectorNumber ?? null,
+        hp: aiExtract.hp ?? null,
+        setHint: aiExtract.setHint ?? null,
+      };
       suggestedVariant = aiExtract.suggestedVariant || "normal";
       searchPrefill = [aiExtract.cardName, aiExtract.collectorNumber]
         .filter(Boolean)
@@ -339,6 +418,7 @@ export async function POST(req: NextRequest) {
       const aiTextScores = await queryCandidatesFromTextHints({
         name: aiExtract.cardName,
         number: aiExtract.collectorNumber,
+        setTotal: aiExtract.setTotal,
         hp: aiExtract.hp,
         setHint: aiExtract.setHint,
       });
@@ -419,6 +499,7 @@ export async function POST(req: NextRequest) {
       number: localOcr.guessedNumber,
       hp: localOcr.guessedHp,
     },
+    aiSummary,
     candidates,
   });
 }

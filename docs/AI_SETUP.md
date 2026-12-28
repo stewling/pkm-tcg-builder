@@ -17,8 +17,8 @@ You can configure **any one** — or **several together** as an automatic fallba
 | Provider | Cost / Free Tier | Default Vision Model | Signup / Info | `.env` Key |
 | :--- | :--- | :--- | :--- | :--- |
 | **Google Gemini** | **Generous Free Tier** | `gemini-2.5-flash` | <https://aistudio.google.com/apikey> | `GEMINI_API_KEY=` |
-| **Groq** | **Generous Free Tier** | `meta-llama/llama-4-scout-17b-16e-instruct` | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
-| **OpenRouter** | **Free `:free` Models** | `google/gemma-3-27b-it:free` | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
+| **Groq** | **Generous Free Tier** | `qwen/qwen3.8-27b` (auto-discovers active models) | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
+| **OpenRouter** | **Free `:free` Models** | `google/gemma-4-26b-a4b-it:free` (auto-rotates `:free` models) | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
 | **Ollama / LM Studio** | **100% Free Local** | `llama3.2-vision` (or `qwen2.5vl`) | <https://ollama.com> | `OLLAMA_BASE_URL=` |
 | **OpenAI** | Paid (Pay-as-you-go) | `gpt-4o-mini` | <https://platform.openai.com/api-keys> | `OPENAI_API_KEY=` |
 | **Anthropic Claude** | Paid (Pay-as-you-go) | `claude-3-5-haiku-latest` | <https://console.anthropic.com/settings/keys> | `ANTHROPIC_API_KEY=` |

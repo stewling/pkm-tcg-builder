@@ -32,6 +32,13 @@ interface ScanResponse {
   suggestedVariant: string;
   searchPrefill: string;
   ocrSummary: { name: string | null; number: string | null; hp: number | null };
+  aiSummary?: {
+    provider: string;
+    name: string | null;
+    number: string | null;
+    hp: number | null;
+    setHint: string | null;
+  } | null;
   candidates: ScanCandidate[];
 }
 
@@ -406,6 +413,30 @@ export default function ScannerPage() {
               </strong>
             </div>
           )}
+
+          {result.aiSummary &&
+            (result.aiSummary.name ||
+              result.aiSummary.number ||
+              result.aiSummary.hp) && (
+              <div
+                className="text-[11px]"
+                style={{ color: "var(--accent)" }}
+              >
+                {result.aiSummary.provider} Vision read:{" "}
+                <strong>
+                  {[
+                    result.aiSummary.name,
+                    result.aiSummary.hp ? `HP ${result.aiSummary.hp}` : null,
+                    result.aiSummary.number
+                      ? `#${result.aiSummary.number}`
+                      : null,
+                    result.aiSummary.setHint,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </strong>
+              </div>
+            )}
 
           {result.aiNotice && (
             <p className="text-xs" style={{ color: "var(--warning)" }}>

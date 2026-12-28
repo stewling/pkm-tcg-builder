@@ -49,14 +49,13 @@ export const env = {
   geminiVisionModel: process.env.GEMINI_VISION_MODEL ?? "gemini-2.5-flash",
   geminiDeckModel: process.env.GEMINI_DECK_MODEL ?? "gemini-2.5-flash",
   groqApiKey: process.env.GROQ_API_KEY?.trim() ?? "",
-  groqVisionModel:
-    process.env.GROQ_VISION_MODEL ?? "meta-llama/llama-4-scout-17b-16e-instruct",
-  groqDeckModel: process.env.GROQ_DECK_MODEL ?? "llama-3.3-70b-versatile",
+  groqVisionModel: process.env.GROQ_VISION_MODEL ?? "qwen/qwen3.8-27b",
+  groqDeckModel: process.env.GROQ_DECK_MODEL ?? "openai/gpt-oss-120b",
   openRouterApiKey: process.env.OPENROUTER_API_KEY?.trim() ?? "",
   openRouterVisionModel:
-    process.env.OPENROUTER_VISION_MODEL ?? "google/gemma-3-27b-it:free",
+    process.env.OPENROUTER_VISION_MODEL ?? "google/gemma-4-26b-a4b-it:free",
   openRouterDeckModel:
-    process.env.OPENROUTER_DECK_MODEL ?? "google/gemma-3-27b-it:free",
+    process.env.OPENROUTER_DECK_MODEL ?? "google/gemma-4-26b-a4b-it:free",
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
   openaiVisionModel: process.env.OPENAI_VISION_MODEL ?? "gpt-4o-mini",
   openaiDeckModel: process.env.OPENAI_DECK_MODEL ?? "gpt-4o-mini",

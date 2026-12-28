@@ -31,14 +31,25 @@ describe("Multi-Provider AI Vision & JSON Engine", () => {
     expect(ollama.baseUrl).toBe("http://192.168.1.50:11434/v1");
   });
 
-  it("extracts valid JSON from fenced markdown or mixed prose responses", () => {
+  it("extracts valid JSON from fenced markdown, reasoning <think> blocks, or mixed prose responses", () => {
     const fenced = 'Here is the card:\n```json\n{"cardName": "Charizard ex"}\n```';
     expect(JSON.parse(extractJsonBlock(fenced))).toEqual({
       cardName: "Charizard ex",
     });
 
-    const target = buildTargetForProvider("groq", "gsk_demo");
-    expect(target.baseUrl).toBe("https://api.groq.com/openai/v1");
-    expect(target.visionModel).toContain("llama");
+    const withThink =
+      '<think>Looking at the card title {maybe} Heat Rotom ex 119/103</think>\n{"cardName":"Heat Rotom ex","collectorNumber":"119","hp":190}';
+    expect(JSON.parse(extractJsonBlock(withThink))).toEqual({
+      cardName: "Heat Rotom ex",
+      collectorNumber: "119",
+      hp: 190,
+    });
+
+    const groqTarget = buildTargetForProvider("groq", "gsk_demo");
+    expect(groqTarget.baseUrl).toBe("https://api.groq.com/openai/v1");
+    expect(groqTarget.visionModel).toBe("qwen/qwen3.8-27b");
+
+    const orTarget = buildTargetForProvider("openrouter", "sk-or-v1-demo");
+    expect(orTarget.visionModel).toBe("google/gemma-4-26b-a4b-it:free");
   });
 });
