@@ -3,7 +3,7 @@ import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { cardFingerprints, cards } from "@/db/schema";
+import { cardFingerprints, cards, cardSets } from "@/db/schema";
 import {
   downloadAndCacheImage,
   fileExists,
@@ -154,6 +154,61 @@ export async function GET(
         }
       }
     }
+  }
+
+  // 3) On-demand local cache for set logos & symbols (`/api/media/sets/{setId}_logo.webp`)
+  if (segments[0] === "sets") {
+    const filename = segments[segments.length - 1] ?? "";
+    const isLogo = filename.endsWith("_logo.webp");
+    const isSymbol = filename.endsWith("_symbol.webp");
+    if (isLogo || isSymbol) {
+      const setId = filename.replace(/_(logo|symbol)\.webp$/, "");
+      const [setRow] = await db
+        .select({
+          id: cardSets.id,
+          logoUrl: cardSets.logoUrl,
+          symbolUrl: cardSets.symbolUrl,
+        })
+        .from(cardSets)
+        .where(eq(cardSets.id, setId))
+        .limit(1);
+
+      const remoteUrl = isLogo ? setRow?.logoUrl : setRow?.symbolUrl;
+      if (setRow && remoteUrl) {
+        const rel = segments.join("/");
+        let dl = await downloadAndCacheImage(remoteUrl, rel, {
+          width: isLogo ? 280 : 80,
+          quality: 85,
+        });
+        if (!dl.buffer && remoteUrl.endsWith(".webp")) {
+          dl = await downloadAndCacheImage(
+            remoteUrl.replace(/\.webp$/, ".png"),
+            rel,
+            {
+              width: isLogo ? 280 : 80,
+              quality: 85,
+            }
+          );
+        }
+        if (dl.buffer) {
+          if (dl.saved) {
+            await db
+              .update(cardSets)
+              .set(isLogo ? { localLogoPath: rel } : { localSymbolPath: rel })
+              .where(eq(cardSets.id, setRow.id))
+              .catch(() => {});
+          }
+          return new NextResponse(new Uint8Array(dl.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "image/webp",
+              "Cache-Control": "public, max-age=31536000, immutable",
+            },
+          });
+        }
+      }
+    }
+    return NextResponse.json({ error: "Set asset not found" }, { status: 404 });
   }
 
   return servePlaceholder();

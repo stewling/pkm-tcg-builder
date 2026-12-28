@@ -3,7 +3,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toMediaUrl } from "@/lib/media-cache";
+import { toSetAssetUrl } from "@/lib/media-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -76,8 +76,18 @@ export async function GET() {
       const masterTotal = totals?.masterSlots || standardTotal;
       return {
         ...s,
-        logoSrc: toMediaUrl(s.localLogoPath, s.logoUrl),
-        symbolSrc: toMediaUrl(s.localSymbolPath, s.symbolUrl),
+        logoSrc: toSetAssetUrl({
+          setId: s.id,
+          kind: "logo",
+          localPath: s.localLogoPath,
+          remoteUrl: s.logoUrl,
+        }),
+        symbolSrc: toSetAssetUrl({
+          setId: s.id,
+          kind: "symbol",
+          localPath: s.localSymbolPath,
+          remoteUrl: s.symbolUrl,
+        }),
         standardTotal,
         masterTotal,
         standardOwned: progress?.standardOwned ?? 0,

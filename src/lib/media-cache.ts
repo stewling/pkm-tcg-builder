@@ -79,6 +79,65 @@ export function toCardThumbUrl(params: {
   return "/card-placeholder.svg";
 }
 
+/**
+ * Always routes set logos & symbols through our same-origin `/api/media/sets/...`
+ * endpoint so they cache locally and load cleanly through reverse proxies.
+ */
+export function toSetAssetUrl(params: {
+  setId: string;
+  kind: "logo" | "symbol";
+  localPath?: string | null;
+  remoteUrl?: string | null;
+}): string {
+  if (params.localPath && params.localPath.trim()) {
+    return `/api/media/${params.localPath.replace(/^\/+/, "")}`;
+  }
+  if (params.remoteUrl && params.remoteUrl.trim()) {
+    return `/api/media/${getSetAssetRelativePath(params.setId, params.kind)}`;
+  }
+  return "";
+}
+
+/**
+ * Writes an already-encoded WebP buffer to the persistent media cache directory
+ * (falling back to `/tmp/pkm-media-cache` if volume permissions block uid 1001).
+ */
+export async function saveMediaBuffer(
+  webpBuffer: Buffer,
+  relativePath: string
+): Promise<{ saved: boolean; fullPath: string | null }> {
+  const segments = relativePath.split("/").filter(Boolean);
+  const fullPath = resolveSafeMediaPath(segments);
+  const fallbackTmpPath = resolveSafeMediaPath(segments, "/tmp/pkm-media-cache");
+
+  if (fullPath) {
+    try {
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.writeFile(fullPath, webpBuffer);
+      return { saved: true, fullPath };
+    } catch (err) {
+      if (!loggedWriteWarning) {
+        loggedWriteWarning = true;
+        console.error(
+          `[media-cache] Cannot write to ${env.mediaCacheDir} (${String(err)}). Falling back to /tmp/pkm-media-cache.`
+        );
+      }
+    }
+  }
+
+  if (fallbackTmpPath) {
+    try {
+      await fs.mkdir(path.dirname(fallbackTmpPath), { recursive: true });
+      await fs.writeFile(fallbackTmpPath, webpBuffer);
+      return { saved: true, fullPath: fallbackTmpPath };
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return { saved: false, fullPath: null };
+}
+
 export async function fileExists(filePath: string): Promise<boolean> {
   try {
     await fs.access(filePath);

@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Award, FolderHeart, Heart, Lock, Plus, ShieldAlert, Star, X } from "lucide-react";
+import {
+  Award,
+  Camera,
+  FolderHeart,
+  Heart,
+  Lock,
+  Plus,
+  ShieldAlert,
+  Star,
+  X,
+} from "lucide-react";
 import { UkSinglesLinks } from "./UkSinglesLinks";
 import { EnergyBadge, EnergyCost } from "./EnergyBadge";
 import { HoloCard, isCardHolographic } from "./HoloCard";
@@ -36,6 +46,8 @@ export interface ExplorerCard {
   inWishlist?: boolean;
 }
 
+let cachedIsAdmin: boolean | null = null;
+
 export function CardDetailModal({
   card,
   onClose,
@@ -62,13 +74,64 @@ export function CardDetailModal({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [wished, setWished] = useState(Boolean(card.inWishlist));
+  const [isAdmin, setIsAdmin] = useState<boolean>(Boolean(cachedIsAdmin));
+  const [uploadingArt, setUploadingArt] = useState(false);
+  const [artOverrideUrl, setArtOverrideUrl] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/custom-collections")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.collections && setCustomCollections(d.collections))
       .catch(() => {});
+
+    if (cachedIsAdmin === null) {
+      fetch("/api/auth/me")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const adminFlag = d?.user?.role === "admin";
+          cachedIsAdmin = adminFlag;
+          setIsAdmin(adminFlag);
+        })
+        .catch(() => {});
+    }
   }, []);
+
+  const uploadAdminArtwork = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setUploadingArt(true);
+    setFeedback(null);
+    try {
+      const form = new FormData();
+      form.append("image", file);
+      const res = await fetch(
+        `/api/admin/cards/${encodeURIComponent(card.id)}/artwork`,
+        {
+          method: "POST",
+          body: form,
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback(data.error ?? "Failed to upload artwork");
+      } else {
+        setArtOverrideUrl(data.highResUrl || data.thumbUrl);
+        setFeedback("Custom card artwork saved & fingerprinted for offline scanning!");
+        onUpdated?.();
+      }
+    } catch {
+      setFeedback("Network error while uploading artwork.");
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const displayArtUrl = artOverrideUrl || card.highResUrl || card.thumbUrl;
+  const isPlaceholder =
+    !artOverrideUrl &&
+    (!card.thumbUrl || card.thumbUrl.includes("card-placeholder.svg"));
 
   const selectedCol = customCollections.find((c) => c.id === customCollectionId);
   const effectiveDeckExcluded =
@@ -168,7 +231,7 @@ export function CardDetailModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex flex-col items-center">
             <HoloCard
-              src={card.highResUrl || card.thumbUrl}
+              src={displayArtUrl}
               fallbackSrc={card.thumbUrl || "/card-placeholder.svg"}
               alt={card.name}
               holo={isCardHolographic({
@@ -181,6 +244,31 @@ export function CardDetailModal({
               loading="eager"
               className="w-56 sm:w-full max-w-[260px] aspect-[245/342] rounded-xl shadow-xl"
             />
+            {isAdmin && (
+              <label
+                className={`mt-2.5 inline-flex items-center gap-1.5 text-xs cursor-pointer ${
+                  isPlaceholder
+                    ? "btn-primary px-3 py-1.5 min-h-[36px]"
+                    : "btn-secondary px-3 py-1.5 min-h-[34px] opacity-85 hover:opacity-100"
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>
+                  {uploadingArt
+                    ? "Saving Artwork..."
+                    : isPlaceholder
+                      ? "Upload / Snap Missing Artwork (Admin)"
+                      : "Replace Artwork (Admin)"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingArt}
+                  onChange={uploadAdminArtwork}
+                  className="hidden"
+                />
+              </label>
+            )}
             <div className="flex flex-wrap gap-1.5 mt-3 justify-center">
               {card.hp ? (
                 <span

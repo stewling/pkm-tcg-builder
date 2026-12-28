@@ -58,47 +58,180 @@ function normalizeDateYmd(d?: string | null): string {
   return (d ?? "").replace(/\//g, "-").slice(0, 10);
 }
 
-async function fetchPtcgJson<T>(url: string): Promise<T | null> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
-    const headers: Record<string, string> = {
-      "User-Agent": "PKM-TCG-Builder/1.0",
-    };
-    if (env.pokemonTcgApiKey) {
-      headers["X-Api-Key"] = env.pokemonTcgApiKey;
+async function fetchPtcgJson<T>(url: string, retries = 1): Promise<T | null> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 22_000);
+      const headers: Record<string, string> = {
+        "User-Agent": "PKM-TCG-Builder/1.0",
+      };
+      if (env.pokemonTcgApiKey) {
+        headers["X-Api-Key"] = env.pokemonTcgApiKey;
+      }
+      const res = await fetch(url, { signal: controller.signal, headers });
+      clearTimeout(timer);
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      return null;
+    } catch {
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+        continue;
+      }
+      return null;
     }
-    const res = await fetch(url, { signal: controller.signal, headers });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
   }
+  return null;
+}
+
+function setWordSimilarity(a: string, b: string): number {
+  const wa = new Set(a.split(/\s+/).filter((w) => w.length >= 2));
+  const wb = new Set(b.split(/\s+/).filter((w) => w.length >= 2));
+  if (wa.size === 0 || wb.size === 0) return 0;
+  let overlap = 0;
+  for (const w of wa) if (wb.has(w)) overlap += 1;
+  return overlap / Math.min(wa.size, wb.size);
 }
 
 /**
- * Enriches sets whose cards are missing artwork on TCGdex (e.g. 30th Classic Collection,
- * McDonald's collections, older promos) using Pokemon TCG API (pokemontcg.io) fallback images.
+ * Re-checks already-synced UK sets on TCGdex whenever cards in that set still lack image URLs
+ * (or the set lacks a logo). Catches newly uploaded TCGdex scans without changing cardCount.total.
+ */
+async function recheckTcgdexMissingArtwork(): Promise<number> {
+  const setsToRecheck = await db
+    .select({
+      setId: cardSets.id,
+      setName: cardSets.name,
+      logoUrl: cardSets.logoUrl,
+      symbolUrl: cardSets.symbolUrl,
+    })
+    .from(cardSets)
+    .where(
+      sql`EXISTS (
+        SELECT 1 FROM cards
+        WHERE cards.set_id = ${cardSets.id}
+          AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL)
+      ) OR ${cardSets.logoUrl} = '' OR ${cardSets.logoUrl} IS NULL`
+    );
+
+  if (setsToRecheck.length === 0) return 0;
+
+  let restored = 0;
+  console.log(
+    `[sync:tcgdex-recheck] Re-checking ${setsToRecheck.length} UK sets on TCGdex for newly uploaded artwork/logos...`
+  );
+
+  for (const s of setsToRecheck) {
+    const detail = await fetchJson<TcgdexSetDetail>(
+      `${TCGDEX_BASE}/sets/${encodeURIComponent(s.setId)}`
+    );
+    if (!detail) continue;
+
+    // Backfill missing set logo/symbol URLs
+    const newLogo = !s.logoUrl && detail.logo ? `${detail.logo}.webp` : null;
+    const newSymbol = !s.symbolUrl && detail.symbol ? `${detail.symbol}.webp` : null;
+    if (newLogo || newSymbol) {
+      await db
+        .update(cardSets)
+        .set({
+          ...(newLogo ? { logoUrl: newLogo } : {}),
+          ...(newSymbol ? { symbolUrl: newSymbol } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(cardSets.id, s.setId));
+    }
+
+    if (!detail.cards || detail.cards.length === 0) continue;
+
+    const missingCards = await db
+      .select({ id: cards.id, localId: cards.localId })
+      .from(cards)
+      .where(
+        sql`${cards.setId} = ${s.setId} AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL)`
+      );
+    if (missingCards.length === 0) continue;
+
+    const byId = new Map<string, string>();
+    const byLocal = new Map<string, string>();
+    for (const c of detail.cards) {
+      if (!c.image) continue;
+      byId.set(c.id, c.image);
+      byLocal.set(c.localId.replace(/^0+(?=\d)/, "").toLowerCase(), c.image);
+    }
+
+    let setRestored = 0;
+    for (const row of missingCards) {
+      const imgBase =
+        byId.get(row.id) ??
+        byLocal.get(row.localId.replace(/^0+(?=\d)/, "").toLowerCase());
+      if (!imgBase) continue;
+      await db
+        .update(cards)
+        .set({
+          imageSmall: `${imgBase}/low.webp`,
+          imageLarge: `${imgBase}/high.webp`,
+          updatedAt: new Date(),
+        })
+        .where(eq(cards.id, row.id));
+      restored += 1;
+      setRestored += 1;
+    }
+
+    if (setRestored > 0) {
+      console.log(
+        `[sync:tcgdex-recheck] Found ${setRestored} newly uploaded TCGdex scans for ${s.setName} [${s.setId}]`
+      );
+    }
+  }
+
+  return restored;
+}
+
+/**
+ * Enriches sets whose cards are missing artwork OR had dead/404 TCGdex URLs
+ * (local_thumb_path = '' and no visual fingerprint) using Pokemon TCG API (pokemontcg.io).
+ * Matches sets by ptcgoCode, releaseDate+total, and fuzzy title, paginates >250 cards,
+ * backfills set logos, and runs an individual name+number fallback for promos/special sets.
  */
 async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
   const setsMissingArt = await db
     .select({
       setId: cardSets.id,
       setName: cardSets.name,
+      ptcgoCode: cardSets.ptcgoCode,
       releaseDate: cardSets.releaseDate,
       totalCount: cardSets.totalCount,
+      logoUrl: cardSets.logoUrl,
+      symbolUrl: cardSets.symbolUrl,
       missingCount: sql<number>`count(*)::int`,
     })
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-    .where(sql`${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL`)
-    .groupBy(cardSets.id, cardSets.name, cardSets.releaseDate, cardSets.totalCount);
+    .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
+    .where(
+      sql`${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL OR (${cards.localThumbPath} = '' AND ${cardFingerprints.cardId} IS NULL)`
+    )
+    .groupBy(
+      cardSets.id,
+      cardSets.name,
+      cardSets.ptcgoCode,
+      cardSets.releaseDate,
+      cardSets.totalCount,
+      cardSets.logoUrl,
+      cardSets.symbolUrl
+    )
+    .orderBy(sql`${cardSets.releaseDate} DESC`);
 
   if (setsMissingArt.length === 0) return 0;
 
   console.log(
-    `[sync:artwork-fallback] Found ${setsMissingArt.length} UK sets with cards missing TCGdex artwork. Querying Pokemon TCG API...`
+    `[sync:artwork-fallback] Found ${setsMissingArt.length} UK sets with missing or broken artwork. Querying Pokemon TCG API...`
   );
 
   const ptcgSetsRes = await fetchPtcgJson<{ data?: PtcgSetItem[] }>(
@@ -110,11 +243,17 @@ async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
   let enrichedCards = 0;
 
   for (const target of setsMissingArt) {
+    const targetCode = (target.ptcgoCode ?? "").trim().toLowerCase();
     const targetNorm = normalizeSetTitle(target.setName);
     const targetDate = normalizeDateYmd(target.releaseDate);
 
-    // Match by exact releaseDate + totalCount first (e.g. 30th Classic Collection -> me55c), then by name similarity
+    // Match by ptcgoCode -> releaseDate + totalCount -> exact/substring/word-overlap name
     const matchedSet =
+      (targetCode
+        ? ptcgSets.find(
+            (ps) => (ps.ptcgoCode ?? "").trim().toLowerCase() === targetCode
+          )
+        : undefined) ??
       ptcgSets.find(
         (ps) =>
           targetDate &&
@@ -125,20 +264,44 @@ async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
         const pNorm = normalizeSetTitle(ps.name);
         return (
           pNorm === targetNorm ||
-          pNorm.includes(targetNorm) ||
-          targetNorm.includes(pNorm)
+          (targetNorm.length >= 5 &&
+            (pNorm.includes(targetNorm) || targetNorm.includes(pNorm))) ||
+          setWordSimilarity(pNorm, targetNorm) >= 0.75
         );
       });
 
     if (!matchedSet) continue;
 
-    // Polite delay to avoid rate limits on unauthenticated pokemontcg.io tier
-    await new Promise((r) => setTimeout(r, env.pokemonTcgApiKey ? 150 : 500));
+    // Also fill missing set logo/symbol URL from pokemontcg.io
+    if (
+      (!target.logoUrl && matchedSet.images?.logo) ||
+      (!target.symbolUrl && matchedSet.images?.symbol)
+    ) {
+      await db
+        .update(cardSets)
+        .set({
+          ...(!target.logoUrl && matchedSet.images?.logo
+            ? { logoUrl: matchedSet.images.logo }
+            : {}),
+          ...(!target.symbolUrl && matchedSet.images?.symbol
+            ? { symbolUrl: matchedSet.images.symbol }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(cardSets.id, target.setId));
+    }
 
-    const cardsRes = await fetchPtcgJson<{ data?: PtcgCardItem[] }>(
-      `${POKEMON_TCG_API_BASE}/cards?q=${encodeURIComponent(`set.id:${matchedSet.id}`)}&pageSize=250&select=id,name,number,images`
-    );
-    const ptcgCards = cardsRes?.data ?? [];
+    // Paginate up to 4 pages (up to 1,000 cards) so large sets & promo sets are fully covered
+    const ptcgCards: PtcgCardItem[] = [];
+    for (let page = 1; page <= 4; page++) {
+      await new Promise((r) => setTimeout(r, env.pokemonTcgApiKey ? 120 : 400));
+      const cardsRes = await fetchPtcgJson<{ data?: PtcgCardItem[] }>(
+        `${POKEMON_TCG_API_BASE}/cards?q=${encodeURIComponent(`set.id:${matchedSet.id}`)}&page=${page}&pageSize=250&select=id,name,number,images`
+      );
+      const chunk = cardsRes?.data ?? [];
+      ptcgCards.push(...chunk);
+      if (chunk.length < 250) break;
+    }
     if (ptcgCards.length === 0) continue;
 
     const dbCards = await db
@@ -146,10 +309,12 @@ async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
         id: cards.id,
         name: cards.name,
         localId: cards.localId,
+        imageSmall: cards.imageSmall,
       })
       .from(cards)
+      .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
       .where(
-        sql`${cards.setId} = ${target.setId} AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL)`
+        sql`${cards.setId} = ${target.setId} AND (${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL OR (${cards.localThumbPath} = '' AND ${cardFingerprints.cardId} IS NULL))`
       );
 
     // Index pokemontcg.io cards by clean number & lowercase name
@@ -167,13 +332,15 @@ async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
         byNum.get(cleanNum) ?? byName.get(row.name.trim().toLowerCase());
       const small = match?.images?.small ?? "";
       const large = match?.images?.large ?? small;
-      if (!small) continue;
+      if (!small || small === row.imageSmall) continue;
 
       await db
         .update(cards)
         .set({
           imageSmall: small,
           imageLarge: large,
+          localThumbPath: "",
+          localHighResPath: "",
           updatedAt: new Date(),
         })
         .where(eq(cards.id, row.id));
@@ -183,7 +350,64 @@ async function enrichMissingArtworkFromPokemonTcgApi(): Promise<number> {
 
     if (setFixed > 0) {
       console.log(
-        `[sync:artwork-fallback] Enriched ${setFixed} missing artworks for ${target.setName} [${target.setId}] via ${matchedSet.id}`
+        `[sync:artwork-fallback] Enriched ${setFixed} missing/broken artworks for ${target.setName} [${target.setId}] via ${matchedSet.id}`
+      );
+    }
+  }
+
+  // Individual card-level fallback (name + number) for remaining unmatched promos / special sets
+  const remainingUnmatched = await db
+    .select({
+      id: cards.id,
+      name: cards.name,
+      localId: cards.localId,
+      imageSmall: cards.imageSmall,
+    })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
+    .where(
+      sql`${cards.imageSmall} = '' OR ${cards.imageSmall} IS NULL OR (${cards.localThumbPath} = '' AND ${cardFingerprints.cardId} IS NULL)`
+    )
+    .orderBy(sql`${cardSets.releaseDate} DESC`)
+    .limit(120);
+
+  if (remainingUnmatched.length > 0) {
+    console.log(
+      `[sync:artwork-fallback] Trying individual card lookup for ${remainingUnmatched.length} remaining unillustrated cards...`
+    );
+    let individualFixed = 0;
+    for (const row of remainingUnmatched) {
+      const cleanName = row.name.replace(/"/g, "").trim();
+      const cleanNum = row.localId.replace(/^0+(?=\d)/, "").replace(/"/g, "").trim();
+      if (!cleanName || !cleanNum) continue;
+
+      await new Promise((r) => setTimeout(r, env.pokemonTcgApiKey ? 120 : 380));
+      const query = `name:"${cleanName}" number:"${cleanNum}"`;
+      const res = await fetchPtcgJson<{ data?: PtcgCardItem[] }>(
+        `${POKEMON_TCG_API_BASE}/cards?q=${encodeURIComponent(query)}&pageSize=3&select=id,name,number,images`
+      );
+      const match = res?.data?.[0];
+      const small = match?.images?.small ?? "";
+      const large = match?.images?.large ?? small;
+      if (!small || small === row.imageSmall) continue;
+
+      await db
+        .update(cards)
+        .set({
+          imageSmall: small,
+          imageLarge: large,
+          localThumbPath: "",
+          localHighResPath: "",
+          updatedAt: new Date(),
+        })
+        .where(eq(cards.id, row.id));
+      enrichedCards += 1;
+      individualFixed += 1;
+    }
+    if (individualFixed > 0) {
+      console.log(
+        `[sync:artwork-fallback] Rescued ${individualFixed} additional promo/special card artworks via name+number search.`
       );
     }
   }
@@ -307,6 +531,7 @@ export interface CatalogSyncStats {
   newCardsCount: number;
   fingerprintsIndexed: number;
   pricesUpdated: number;
+  artworkEnriched: number;
 }
 
 /**
@@ -522,6 +747,7 @@ export async function syncUkCatalog(options?: {
     newCardsCount: 0,
     fingerprintsIndexed: 0,
     pricesUpdated: 0,
+    artworkEnriched: 0,
   };
 
   const fxRates = await fetchGbpFxRates();
@@ -807,106 +1033,125 @@ export async function syncUkCatalog(options?: {
     )
     .catch(() => {});
 
-  // Enrich sets missing TCGdex artwork (e.g. 30th Classic Collection, McDonald's sets) via Pokemon TCG API
+  // Pass A: Re-check existing UK sets on TCGdex for newly uploaded card scans & set logos
   try {
-    await enrichMissingArtworkFromPokemonTcgApi();
+    stats.artworkEnriched += await recheckTcgdexMissingArtwork();
+  } catch (err) {
+    console.warn("[sync:tcgdex-recheck] Warning:", String(err));
+  }
+
+  // Helper to download thumbnails & compute local visual fingerprints for all remaining illustrated cards
+  const maxPerRun = options?.maxFingerprintsPerRun ?? Number.MAX_SAFE_INTEGER;
+  let totalFpIndexed = 0;
+
+  const backfillThumbnailsAndFingerprints = async () => {
+    const failedCardIds = new Set<string>();
+    while (totalFpIndexed < maxPerRun) {
+      const batchSize = Math.min(1000, maxPerRun - totalFpIndexed);
+      const missingFp = await db
+        .select({
+          id: cards.id,
+          setId: cards.setId,
+          imageSmall: cards.imageSmall,
+          localThumbPath: cards.localThumbPath,
+        })
+        .from(cards)
+        .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+        .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
+        .where(sql`${cardFingerprints.cardId} IS NULL AND ${cards.imageSmall} <> ''`)
+        .orderBy(sql`${cardSets.releaseDate} DESC`)
+        .limit(batchSize);
+
+      const pending = missingFp.filter((r) => !failedCardIds.has(r.id));
+      if (pending.length === 0) break;
+
+      console.log(
+        `[sync:fingerprints] Backfilling batch of ${pending.length} cards (${totalFpIndexed} indexed so far this run)...`
+      );
+
+      let batchSucceeded = 0;
+      await runWithConcurrency(pending, 8, async (row) => {
+        if (!row.imageSmall) {
+          failedCardIds.add(row.id);
+          return;
+        }
+        const rel =
+          row.localThumbPath || getCardThumbRelativePath(row.setId, row.id);
+        let dl = await downloadAndCacheImage(row.imageSmall, rel, {
+          width: 252,
+          quality: 80,
+        });
+        if (!dl.buffer && row.imageSmall.endsWith(".webp")) {
+          dl = await downloadAndCacheImage(
+            row.imageSmall.replace(/\.webp$/, ".png"),
+            rel,
+            {
+              width: 252,
+              quality: 80,
+            }
+          );
+        }
+        if (!dl.buffer) {
+          failedCardIds.add(row.id);
+          return;
+        }
+        if (dl.saved && !row.localThumbPath) {
+          await db
+            .update(cards)
+            .set({ localThumbPath: rel })
+            .where(eq(cards.id, row.id));
+        }
+        try {
+          const fp = await computeVisualFingerprint(dl.buffer);
+          await db
+            .insert(cardFingerprints)
+            .values({
+              cardId: row.id,
+              fullPhash: fp.fullPhash,
+              artPhash: fp.artPhash,
+              colorHistogram: fp.colorHistogram,
+              updatedAt: new Date(),
+            })
+            .onConflictDoNothing();
+          stats.fingerprintsIndexed += 1;
+          totalFpIndexed += 1;
+          batchSucceeded += 1;
+          if (totalFpIndexed % 250 === 0) {
+            console.log(
+              `[sync:fingerprints] Indexed ${totalFpIndexed} visual fingerprints this run...`
+            );
+          }
+        } catch {
+          failedCardIds.add(row.id);
+        }
+      });
+
+      if (batchSucceeded === 0) break;
+    }
+  };
+
+  // Pass B: Download & fingerprint all cards with TCGdex URLs first (proves which URLs are dead/404)
+  await backfillThumbnailsAndFingerprints();
+
+  // Pass C: Enrich sets/cards missing artwork OR with dead TCGdex URLs via Pokemon TCG API
+  let ptcgArtFixed = 0;
+  try {
+    ptcgArtFixed = await enrichMissingArtworkFromPokemonTcgApi();
+    stats.artworkEnriched += ptcgArtFixed;
   } catch (err) {
     console.warn("[sync:artwork-fallback] Fallback enrichment warning:", String(err));
   }
 
-  // Sync & weekly-refresh UK GBP card prices (Cardmarket + TCGplayer -> GBP)
+  // Pass D: Immediately cache & fingerprint any cards rescued in Pass C
+  if (ptcgArtFixed > 0) {
+    await backfillThumbnailsAndFingerprints();
+  }
+
+  // Pass E: Sync & weekly-refresh UK GBP card prices (Cardmarket + TCGplayer -> GBP)
   try {
     stats.pricesUpdated += await syncCardPrices(fxRates);
   } catch (err) {
     console.warn("[sync:prices] Price sync warning:", String(err));
-  }
-
-  // Backfill visual fingerprints & local cached thumbnails for ALL remaining illustrated cards in DB (newest UK sets first!)
-  const maxPerRun = options?.maxFingerprintsPerRun ?? Number.MAX_SAFE_INTEGER;
-  const failedCardIds = new Set<string>();
-  let totalFpIndexed = 0;
-
-  while (totalFpIndexed < maxPerRun) {
-    const batchSize = Math.min(1000, maxPerRun - totalFpIndexed);
-    const missingFp = await db
-      .select({
-        id: cards.id,
-        setId: cards.setId,
-        imageSmall: cards.imageSmall,
-        localThumbPath: cards.localThumbPath,
-      })
-      .from(cards)
-      .innerJoin(cardSets, eq(cards.setId, cardSets.id))
-      .leftJoin(cardFingerprints, eq(cards.id, cardFingerprints.cardId))
-      .where(sql`${cardFingerprints.cardId} IS NULL AND ${cards.imageSmall} <> ''`)
-      .orderBy(sql`${cardSets.releaseDate} DESC`)
-      .limit(batchSize);
-
-    const pending = missingFp.filter((r) => !failedCardIds.has(r.id));
-    if (pending.length === 0) break;
-
-    console.log(
-      `[sync:fingerprints] Backfilling batch of ${pending.length} cards (${totalFpIndexed} indexed so far this run)...`
-    );
-
-    let batchSucceeded = 0;
-    await runWithConcurrency(pending, 8, async (row) => {
-      if (!row.imageSmall) {
-        failedCardIds.add(row.id);
-        return;
-      }
-      const rel = row.localThumbPath || getCardThumbRelativePath(row.setId, row.id);
-      let dl = await downloadAndCacheImage(row.imageSmall, rel, {
-        width: 252,
-        quality: 80,
-      });
-      if (!dl.buffer && row.imageSmall.endsWith(".webp")) {
-        dl = await downloadAndCacheImage(
-          row.imageSmall.replace(/\.webp$/, ".png"),
-          rel,
-          {
-            width: 252,
-            quality: 80,
-          }
-        );
-      }
-      if (!dl.buffer) {
-        failedCardIds.add(row.id);
-        return;
-      }
-      if (dl.saved && !row.localThumbPath) {
-        await db
-          .update(cards)
-          .set({ localThumbPath: rel })
-          .where(eq(cards.id, row.id));
-      }
-      try {
-        const fp = await computeVisualFingerprint(dl.buffer);
-        await db
-          .insert(cardFingerprints)
-          .values({
-            cardId: row.id,
-            fullPhash: fp.fullPhash,
-            artPhash: fp.artPhash,
-            colorHistogram: fp.colorHistogram,
-            updatedAt: new Date(),
-          })
-          .onConflictDoNothing();
-        stats.fingerprintsIndexed += 1;
-        totalFpIndexed += 1;
-        batchSucceeded += 1;
-        if (totalFpIndexed % 250 === 0) {
-          console.log(
-            `[sync:fingerprints] Indexed ${totalFpIndexed} visual fingerprints this run...`
-          );
-        }
-      } catch {
-        failedCardIds.add(row.id);
-      }
-    });
-
-    // Stop safely if an entire batch couldn't fetch (e.g. upstream temporarily unreachable)
-    if (batchSucceeded === 0) break;
   }
 
   return stats;
