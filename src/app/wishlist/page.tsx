@@ -1,0 +1,239 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { CheckCircle2, Heart, Printer, Search, Trash2 } from "lucide-react";
+import { UkSinglesLinks } from "@/components/UkSinglesLinks";
+
+interface WishlistRow {
+  id: string;
+  cardId: string;
+  cardName: string;
+  localId: string;
+  setId: string;
+  setName: string;
+  setSeries: string;
+  ptcgoCode: string | null;
+  rarity: string | null;
+  desiredVariant: string;
+  desiredQuantity: number;
+  priority: "high" | "normal" | "low";
+  notes: string;
+  thumbUrl: string;
+}
+
+export default function WishlistPage() {
+  const [items, setItems] = useState<WishlistRow[]>([]);
+  const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const loadWishlist = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/wishlist");
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setItems(data.items ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadWishlist();
+  }, [loadWishlist]);
+
+  const removeItem = async (id: string) => {
+    await fetch(`/api/wishlist?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    loadWishlist();
+  };
+
+  const updatePriority = async (id: string, priority: "high" | "normal" | "low") => {
+    await fetch("/api/wishlist", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, priority }),
+    });
+    loadWishlist();
+  };
+
+  const markAcquired = async (item: WishlistRow) => {
+    const res = await fetch("/api/wishlist/acquire", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wishlistId: item.id }),
+    });
+    if (res.ok) {
+      setToast(`Moved ${item.desiredQuantity}× ${item.cardName} to your collection!`);
+      setTimeout(() => setToast(null), 3500);
+      loadWishlist();
+    }
+  };
+
+  const visible =
+    priorityFilter === "all"
+      ? items
+      : items.filter((i) => i.priority === priorityFilter);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Heart className="w-6 h-6" style={{ color: "var(--danger)" }} />
+            <span>Card Wishlist</span>
+          </h1>
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            Track cards you need, shop UK singles, or print an A4 checklist for card shows &amp; local shops.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/wishlist/print"
+            className="btn-primary inline-flex items-center gap-1.5 text-sm"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Print Wishlist (A4)</span>
+          </Link>
+          <Link
+            href="/cards"
+            className="btn-secondary inline-flex items-center gap-1.5 text-sm"
+          >
+            <Search className="w-4 h-4" />
+            <span>Add Cards</span>
+          </Link>
+        </div>
+      </div>
+
+      {toast && (
+        <div
+          className="card-surface p-3 text-xs font-semibold"
+          style={{ color: "var(--success)" }}
+        >
+          {toast}
+        </div>
+      )}
+
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {(["all", "high", "normal", "low"] as const).map((p) => (
+          <button
+            key={p}
+            onClick={() => setPriorityFilter(p)}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold capitalize border shrink-0"
+            style={{
+              backgroundColor:
+                priorityFilter === p ? "var(--accent)" : "var(--surface)",
+              color:
+                priorityFilter === p ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            {p === "all" ? `All (${items.length})` : `${p} Priority`}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="py-10 text-center text-sm opacity-70">
+          Loading wishlist...
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="card-surface p-8 text-center space-y-2">
+          <p className="font-semibold">No cards on your wishlist yet</p>
+          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+            Tap the heart icon on any card in the UK Card Explorer, or click &ldquo;Add Missing Cards to Wishlist&rdquo; on any Meta or Near-Complete deck.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {visible.map((item) => (
+            <div
+              key={item.id}
+              className="card-surface p-4 flex flex-col sm:flex-row gap-4"
+            >
+              <div className="flex gap-3 flex-1 min-w-0">
+                <img
+                  src={item.thumbUrl}
+                  alt={item.cardName}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src =
+                      "/card-placeholder.svg";
+                  }}
+                  className="w-16 aspect-[245/342] rounded-lg object-cover shrink-0 bg-black/20"
+                />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-base truncate">
+                      {item.desiredQuantity}× {item.cardName}
+                    </span>
+                    <select
+                      value={item.priority}
+                      onChange={(e) =>
+                        updatePriority(
+                          item.id,
+                          e.target.value as "high" | "normal" | "low"
+                        )
+                      }
+                      className="text-[11px] font-semibold rounded-lg px-2 py-0.5 border"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <option value="high">High Priority</option>
+                      <option value="normal">Normal</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {item.setName} ({item.setSeries}) · #{item.localId} · Variant:{" "}
+                    <span className="capitalize">{item.desiredVariant}</span>
+                  </div>
+                  {item.notes && (
+                    <div className="text-xs italic opacity-80">{item.notes}</div>
+                  )}
+                  <div className="pt-1">
+                    <UkSinglesLinks
+                      card={{
+                        name: item.cardName,
+                        localId: item.localId,
+                        setName: item.setName,
+                        ptcgoCode: item.ptcgoCode,
+                      }}
+                      compact
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex sm:flex-col gap-2 justify-end shrink-0">
+                <button
+                  onClick={() => markAcquired(item)}
+                  className="btn-primary text-xs flex items-center justify-center gap-1.5 px-3"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Got It → Binder</span>
+                </button>
+                <button
+                  onClick={() => removeItem(item.id)}
+                  className="btn-secondary text-xs flex items-center justify-center gap-1.5 px-3"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Remove</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

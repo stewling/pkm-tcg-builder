@@ -1,0 +1,380 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Heart,
+  Sparkles,
+  Trophy,
+} from "lucide-react";
+import { UkSinglesLinks } from "@/components/UkSinglesLinks";
+import { PlayGuidePanel } from "@/components/PlayGuidePanel";
+import type { DeckPlayGuide } from "@/db/schema";
+
+interface MetaDeckCard {
+  cardId: string | null;
+  name: string;
+  setName: string;
+  localId: string;
+  ptcgoCode: string;
+  quantity: number;
+  roleLabel: string;
+  ownedQty: number;
+  missingQty: number;
+  gradedOnlyHint: boolean;
+  thumbUrl: string;
+}
+
+interface MetaDeckRow {
+  id: string;
+  slug: string;
+  name: string;
+  archetype: string;
+  format: string;
+  tier: string;
+  description: string;
+  playGuide: DeckPlayGuide | null;
+  totalCards: number;
+  ownedTotal: number;
+  missingTotal: number;
+  completionPercent: number;
+  cards: MetaDeckCard[];
+}
+
+export default function MetaDecksPage() {
+  const router = useRouter();
+  const [decks, setDecks] = useState<MetaDeckRow[]>([]);
+  const [formatFilter, setFormatFilter] = useState("all");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/meta")
+      .then((r) => (r.ok ? r.json() : { decks: [] }))
+      .then((d) => setDecks(d.decks ?? []))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const saveForLater = async (deck: MetaDeckRow) => {
+    setBusyId(deck.id);
+    try {
+      const res = await fetch("/api/meta/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          metaDeckId: deck.id,
+          status: "saved_for_later",
+        }),
+      });
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      if (res.ok) {
+        showToast(
+          `Saved "${deck.name}" to your Saved for Later decks! Progress updates automatically as you add cards.`
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const adaptToCollection = async (deck: MetaDeckRow) => {
+    setBusyId(deck.id);
+    try {
+      const res = await fetch("/api/decks/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "adapt_meta",
+          metaDeckId: deck.id,
+          format: deck.format === "glc" ? "glc" : deck.format === "standard" ? "standard" : "unlimited",
+          ownershipMode: "near_complete",
+          maxMissingAllowed: 8,
+        }),
+      });
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.deck?.id) {
+        router.push(`/decks/${data.deck.id}`);
+      } else {
+        showToast(data.error ?? "Add some cards to your collection first to adapt this deck.");
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const addMissingToWishlist = async (deck: MetaDeckRow) => {
+    const missing = deck.cards.filter((c) => c.missingQty > 0 && c.cardId);
+    if (missing.length === 0) return;
+    const res = await fetch("/api/wishlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: missing.map((m) => ({
+          cardId: m.cardId,
+          desiredVariant: "any",
+          desiredQuantity: m.missingQty,
+          priority: "high",
+          notes: `Target Meta Deck: ${deck.name}`,
+        })),
+      }),
+    });
+    if (res.ok) {
+      showToast(`Added ${missing.length} needed cards from ${deck.name} to your Wishlist!`);
+    }
+  };
+
+  const visible =
+    formatFilter === "all"
+      ? decks
+      : decks.filter((d) => d.format === formatFilter);
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <Trophy className="w-6 h-6" style={{ color: "var(--accent)" }} />
+          <span>Popular &amp; Current Meta Decks</span>
+        </h1>
+        <p className="text-sm mt-1" style={{ color: "var(--text-muted)" }}>
+          Updated automatically every week. See how close your ungraded collection is to each deck, shop missing UK singles, or Save for Later to track your progress.
+        </p>
+      </div>
+
+      {toast && (
+        <div
+          className="card-surface p-3 text-xs font-semibold"
+          style={{ color: "var(--success)" }}
+        >
+          {toast}
+        </div>
+      )}
+
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {(["all", "standard", "expanded", "glc"] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => setFormatFilter(f)}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold uppercase border shrink-0"
+            style={{
+              backgroundColor:
+                formatFilter === f ? "var(--accent)" : "var(--surface)",
+              color: formatFilter === f ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            {f === "all" ? `All (${decks.length})` : f}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="py-10 text-center text-sm opacity-70">
+          Loading popular &amp; meta decks...
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="card-surface p-8 text-center text-sm opacity-75">
+          No meta decks loaded yet — the weekly sync worker populates them automatically on boot.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {visible.map((deck) => {
+            const expanded = expandedId === deck.id;
+            const needed = deck.cards.filter((c) => c.missingQty > 0);
+            const owned = deck.cards.filter((c) => c.missingQty === 0);
+
+            return (
+              <div key={deck.id} className="card-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 flex-1 min-w-[220px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className="text-[11px] font-bold px-2 py-0.5 rounded-full uppercase"
+                        style={{
+                          backgroundColor: "var(--accent-soft)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {deck.tier} · {deck.format}
+                      </span>
+                      <span className="text-xs font-bold">
+                        {deck.ownedTotal}/{deck.totalCards} owned ({deck.completionPercent}%)
+                      </span>
+                    </div>
+                    <h2 className="text-xl font-bold">{deck.name}</h2>
+                    <p
+                      className="text-xs leading-relaxed"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {deck.description}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => saveForLater(deck)}
+                      disabled={busyId === deck.id}
+                      className="btn-primary text-xs inline-flex items-center gap-1.5 px-3"
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>Save for Later</span>
+                    </button>
+                    <button
+                      onClick={() => adaptToCollection(deck)}
+                      disabled={busyId === deck.id}
+                      className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Adapt to My Cards</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Ownership Progress Bar */}
+                <div
+                  className="h-2 rounded-full overflow-hidden"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${deck.completionPercent}%`,
+                      backgroundColor:
+                        deck.missingTotal === 0
+                          ? "var(--success)"
+                          : "var(--accent)",
+                    }}
+                  />
+                </div>
+
+                <button
+                  onClick={() => setExpandedId(expanded ? null : deck.id)}
+                  className="w-full flex items-center justify-between text-xs font-semibold py-1"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <span>
+                    {expanded
+                      ? "Hide cards needed & setup guide"
+                      : `View ${needed.length} cards needed, UK singles links & play guide`}
+                  </span>
+                  {expanded ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+
+                {expanded && (
+                  <div className="space-y-4 pt-2 border-t">
+                    {deck.playGuide && <PlayGuidePanel guide={deck.playGuide} />}
+
+                    {needed.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold">
+                            Cards You Still Need ({deck.missingTotal} copies)
+                          </h3>
+                          <button
+                            onClick={() => addMissingToWishlist(deck)}
+                            className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3"
+                          >
+                            <Heart className="w-3.5 h-3.5" />
+                            <span>Add Needed to Wishlist</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {needed.map((c, idx) => (
+                            <div
+                              key={`${deck.id}-need-${idx}`}
+                              className="p-3 rounded-xl space-y-2 text-xs"
+                              style={{ backgroundColor: "var(--surface-2)" }}
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <img
+                                  src={c.thumbUrl}
+                                  alt={c.name}
+                                  className="w-10 rounded shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold">
+                                    Need {c.missingQty}× {c.name}{" "}
+                                    <span className="opacity-65 font-normal">
+                                      (have {c.ownedQty}/{c.quantity})
+                                    </span>
+                                  </div>
+                                  <div className="opacity-70 text-[11px]">
+                                    {c.roleLabel}
+                                    {c.setName ? ` · ${c.setName}` : ""}
+                                  </div>
+                                  {c.gradedOnlyHint && (
+                                    <div
+                                      className="text-[10px] font-semibold"
+                                      style={{ color: "var(--warning)" }}
+                                    >
+                                      Owned graded slab only (excluded from decks)
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <UkSinglesLinks
+                                card={{
+                                  name: c.name,
+                                  localId: c.localId,
+                                  setName: c.setName,
+                                  ptcgoCode: c.ptcgoCode,
+                                }}
+                                compact
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {owned.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h3 className="text-sm font-bold">
+                          Cards You Already Own ({owned.length} slots complete)
+                        </h3>
+                        <div className="flex flex-wrap gap-1.5">
+                          {owned.map((c, idx) => (
+                            <span
+                              key={`${deck.id}-own-${idx}`}
+                              className="text-xs px-2.5 py-1 rounded-lg border"
+                              style={{
+                                backgroundColor: "rgba(16,185,129,0.12)",
+                                borderColor: "var(--success)",
+                              }}
+                            >
+                              {c.quantity}× {c.name}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

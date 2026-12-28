@@ -1,0 +1,90 @@
+{
+  "version": "2026-Q4",
+  "formats": {
+    "standard": {
+      "allowedRegulationMarks": ["H", "I", "J"],
+      "bannedCardNames": [],
+      "bannedCardIds": [],
+      "rulesMeta": {
+        "deckSize": 60,
+        "maxCopiesPerName": 4,
+        "maxAceSpec": 1,
+        "maxRadiant": 1,
+        "notes": "Standard format allows cards with active regulation marks (and legal reprints of older cards)."
+      }
+    },
+    "expanded": {
+      "allowedRegulationMarks": [],
+      "bannedCardNames": [
+        "Archeops",
+        "Chip-Chip Ice Axe",
+        "Delinquent",
+        "Duskull",
+        "Flabébé",
+        "Forest of Giant Plants",
+        "Ghetsis",
+        "Hex Maniac",
+        "Island Challenge Amulet",
+        "Jessie & James",
+        "Lt. Surge's Strategy",
+        "Lysandre's Trump Card",
+        "Marshadow",
+        "Maxie's Hidden Ball Trick",
+        "Milotic",
+        "Mismagius",
+        "Oranguru",
+        "Puzzle of Time",
+        "Red Card",
+        "Reset Stamp",
+        "Scoop Up Net",
+        "Shaymin-EX",
+        "Unown",
+        "Wally"
+      ],
+      "bannedCardIds": [],
+      "rulesMeta": {
+        "deckSize": 60,
+        "maxCopiesPerName": 4,
+        "maxAceSpec": 1,
+        "maxRadiant": 1,
+        "minSeriesYear": 2011,
+        "notes": "Expanded includes Black & White series onwards subject to the official banlist."
+      }
+    },
+    "glc": {
+      "allowedRegulationMarks": [],
+      "bannedCardNames": [
+        "Amazing Rare Raikou",
+        "Chip-Chip Ice Axe",
+        "Forest of Giant Plants",
+        "Hiker",
+        "Kyogre",
+        "Lysandre's Trump Card",
+        "Oranguru",
+        "Raikou",
+        "Twin Energy"
+      ],
+      "bannedCardIds": [],
+      "rulesMeta": {
+        "deckSize": 60,
+        "maxCopiesPerName": 1,
+        "singleTypeOnly": true,
+        "noRuleBox": true,
+        "minSeriesYear": 2011,
+        "notes": "Gym Leader Challenge: Singleton (1 copy per name except Basic Energy), 1 Pokemon type only, no Rule Box cards."
+      }
+    },
+    "unlimited": {
+      "allowedRegulationMarks": [],
+      "bannedCardNames": [],
+      "bannedCardIds": [],
+      "rulesMeta": {
+        "deckSize": 60,
+        "maxCopiesPerName": 4,
+        "maxAceSpec": 1,
+        "maxRadiant": 1,
+        "notes": "Casual / Unlimited allows any card from the entire UK English collection (1999 to present)."
+      }
+    }
+  }
+}

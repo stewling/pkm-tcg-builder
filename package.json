@@ -1,0 +1,45 @@
+{
+  "name": "pkm-tcg-builder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PKM TCG Builder — Self-hosted, multi-user UK Pokemon TCG collector, local-first card scanner & strategy deck builder PWA",
+  "scripts": {
+    "dev": "next dev -p 1515",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 1515",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "sync:run": "tsx src/lib/sync/cli.ts",
+    "worker:start": "tsx src/worker/index.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^0.469.0",
+    "next": "^16.5.3",
+    "node-cron": "^4.6.2",
+    "pg": "^8.13.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^5.1.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^22.10.5",
+    "@types/node-cron": "^3.0.11",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "drizzle-kit": "^0.30.1",
+    "eslint": "^9.17.0",
+    "eslint-config-next": "^16.5.3",
+    "tailwindcss": "^4.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

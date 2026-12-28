@@ -1,0 +1,285 @@
+[
+  {
+    "slug": "charizard-ex-pidgeot",
+    "name": "Charizard ex / Pidgeot Control",
+    "archetype": "Charizard ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "Relentless late-game powerhouse using Infernal Reign to self-accelerate Fire Energy and Pidgeot ex's Quick Search to find any card every single turn.",
+    "playGuide": {
+      "winCondition": "Scale Burning Darkness damage as your opponent takes Prize cards (up to 330 damage late game) while disrupting their hand with Iono and closing games cleanly with Briar or Boss's Orders.",
+      "setupTurns": [
+        "Turn 1: Prioritise Buddy-Buddy Poffin to bench 2 Charmander and 1 Pidgey (plus Duskull if running the Dusknoir line).",
+        "Turn 2: Use Arven to grab Rare Candy + Technical Machine or Forest Seal Stone, evolve into Pidgeot ex first to tutor Charizard ex, then evolve Charizard ex and use Infernal Reign to attach 3 Fire Energy straight from your deck."
+      ],
+      "keyCombos": [
+        "Arven -> Rare Candy + Tool gives an instant Turn 2 Stage 2 evolution.",
+        "Pidgeot ex (Quick Search) + Iono lets you shrink your opponent's hand while still guaranteeing the exact card you need next turn.",
+        "Super Rod recycles knocked-out Fire Energy back into your deck for your second Charizard ex's Infernal Reign."
+      ],
+      "proTips": [
+        "Don't bench unnecessary 2-prize liabilities early — force your opponent to take odd prize maps.",
+        "Always check how many Fire Energy remain in your deck before triggering Infernal Reign."
+      ],
+      "watchOuts": [
+        "Grass attackers (like Ogerpon ex) hit Charizard ex for Weakness — target them first with Boss's Orders.",
+        "Item lock slows Rare Candy setups, so keep a Charmeleon in the list as a manual evolution backup."
+      ]
+    },
+    "cards": [
+      { "name": "Charmander", "quantity": 4, "role": "Basic Starter" },
+      { "name": "Charmeleon", "quantity": 1, "role": "Evolution Backup" },
+      { "name": "Charizard ex", "quantity": 3, "role": "Main Attacker" },
+      { "name": "Pidgey", "quantity": 2, "role": "Basic Support" },
+      { "name": "Pidgeotto", "quantity": 1, "role": "Evolution Support" },
+      { "name": "Pidgeot ex", "quantity": 2, "role": "Search Engine" },
+      { "name": "Duskull", "quantity": 2, "role": "Damage Fixing" },
+      { "name": "Dusclops", "quantity": 1, "role": "Damage Fixing" },
+      { "name": "Dusknoir", "quantity": 1, "role": "Damage Fixing" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Radiant Charizard", "quantity": 1, "role": "Single-Prize Closer" },
+      { "name": "Arven", "quantity": 4, "role": "Setup Supporter" },
+      { "name": "Iono", "quantity": 4, "role": "Draw & Disruption" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Briar", "quantity": 1, "role": "Extra Prize Closer" },
+      { "name": "Buddy-Buddy Poffin", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Ultra Ball", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Rare Candy", "quantity": 4, "role": "Evolution Shortcut" },
+      { "name": "Nest Ball", "quantity": 2, "role": "Pokemon Search" },
+      { "name": "Super Rod", "quantity": 2, "role": "Recovery" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Counter Catcher", "quantity": 2, "role": "Comeback Gust" },
+      { "name": "Unfair Stamp", "quantity": 1, "role": "ACE SPEC Disruption" },
+      { "name": "Defiance Band", "quantity": 1, "role": "Damage Boost" },
+      { "name": "Collapsed Stadium", "quantity": 2, "role": "Stadium Control" },
+      { "name": "Basic Fire Energy", "quantity": 6, "role": "Energy" }
+    ]
+  },
+  {
+    "slug": "dragapult-ex-spread",
+    "name": "Dragapult ex Phantom Spread",
+    "archetype": "Dragapult ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "High-HP Stage 2 Dragon that punishes small benched Pokemon with Phantom Dive's 200 active damage plus 6 spread damage counters every turn.",
+    "playGuide": {
+      "winCondition": "Set up multi-prize turns by placing 60 damage counters onto opponent's evolving basics and support Pokemon so you take 3 to 4 Prizes in a single explosive turn.",
+      "setupTurns": [
+        "Turn 1: Bench 3 Dreepy using Buddy-Buddy Poffin and attach your first Energy to a benched Dreepy.",
+        "Turn 2: Evolve into multiple Drakloak for Recon Directive draw power, then push Dragapult ex forward with Sparkling Crystal or manual attachment."
+      ],
+      "keyCombos": [
+        "Drakloak's Recon Directive digs 2 cards deep per Drakloak every turn without needing a Rule Box draw engine.",
+        "Sparkling Crystal lets Dragapult ex attack with Phantom Dive for only 1 Energy attachment.",
+        "Counter Catcher + Iono traps a high-retreat Pokemon active while Phantom Dive wipes the opponent's bench."
+      ],
+      "proTips": [
+        "Leave 10–30 HP remaining on opposing Basics when you want to avoid triggering Fezandipiti ex early, then scoop multiple KOs on the next turn.",
+        "Keep at least two Drakloak on the bench so you never brick after an opponent's Iono."
+      ],
+      "watchOuts": [
+        "Watch out for Bench-barrier effects or healing decks — focus fire on the key engine Pokemon instead of spreading too thin."
+      ]
+    },
+    "cards": [
+      { "name": "Dreepy", "quantity": 4, "role": "Basic Starter" },
+      { "name": "Drakloak", "quantity": 4, "role": "Draw Engine" },
+      { "name": "Dragapult ex", "quantity": 3, "role": "Main Attacker" },
+      { "name": "Duskull", "quantity": 2, "role": "Spread Combo" },
+      { "name": "Dusclops", "quantity": 1, "role": "Spread Combo" },
+      { "name": "Dusknoir", "quantity": 1, "role": "Spread Combo" },
+      { "name": "Radiant Alakazam", "quantity": 1, "role": "Damage Counter Mover" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Budew", "quantity": 2, "role": "Early Item Lock" },
+      { "name": "Iono", "quantity": 4, "role": "Draw & Disruption" },
+      { "name": "Arven", "quantity": 4, "role": "Setup Supporter" },
+      { "name": "Professor's Research", "quantity": 2, "role": "Burst Draw" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Buddy-Buddy Poffin", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Ultra Ball", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Rare Candy", "quantity": 3, "role": "Evolution Shortcut" },
+      { "name": "Counter Catcher", "quantity": 2, "role": "Comeback Gust" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Super Rod", "quantity": 1, "role": "Recovery" },
+      { "name": "Earthen Vessel", "quantity": 2, "role": "Energy Search" },
+      { "name": "Sparkling Crystal", "quantity": 1, "role": "ACE SPEC Energy Reduction" },
+      { "name": "Rescue Board", "quantity": 1, "role": "Free Retreat" },
+      { "name": "Temple of Sinnoh", "quantity": 1, "role": "Stadium Tech" },
+      { "name": "Basic Fire Energy", "quantity": 4, "role": "Energy" },
+      { "name": "Basic Psychic Energy", "quantity": 4, "role": "Energy" }
+    ]
+  },
+  {
+    "slug": "raging-bolt-ogerpon-turbo",
+    "name": "Raging Bolt ex / Ogerpon Turbo",
+    "archetype": "Raging Bolt ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "Blistering Basic-Pokemon aggro deck that floods the board with Energy via Teal Mask Ogerpon ex and Professor Sada's Vitality to one-shot anything from Turn 1.",
+    "playGuide": {
+      "winCondition": "Take three 2-Prize knockouts in 3 consecutive turns using Bellowing Thunder (70 damage per Energy discarded from your Pokemon in play).",
+      "setupTurns": [
+        "Turn 1 (Going Second): Use Nest Ball and Earthen Vessel to put Teal Mask Ogerpon ex and Raging Bolt ex in play, trigger Teal Dance to attach Grass Energy & draw, then play Professor Sada's Vitality to power up an immediate Turn 1 knockout.",
+        "Turn 2+: Keep chaining Sada's Vitality and Energy Retrieval / Superior Energy Retrieval so you never miss a knockout."
+      ],
+      "keyCombos": [
+        "Teal Mask Ogerpon ex (Teal Dance) attaches Grass Energy AND draws a card every turn, fuelling Bellowing Thunder directly.",
+        "Squawkabilly ex (Squawk and Seize) on Turn 1 discards Fire/Lightning Energy for Professor Sada's Vitality while refilling your hand to 6.",
+        "Pokegear 3.0 finds Professor Sada's Vitality reliably every turn."
+      ],
+      "proTips": [
+        "Only discard the exact number of Energy required for the KO — preserve spare Energy on Ogerpon ex for the following turn.",
+        "Use Sandy Shocks or Slither Wing as single-prize attackers to disrupt opponent prize mapping."
+      ],
+      "watchOuts": [
+        "Late-game Iono to 1–2 cards can stall your Sada chain — thin your deck aggressively with Earthen Vessel and Nest Ball early."
+      ]
+    },
+    "cards": [
+      { "name": "Raging Bolt ex", "quantity": 4, "role": "Main Attacker" },
+      { "name": "Teal Mask Ogerpon ex", "quantity": 4, "role": "Energy Engine" },
+      { "name": "Squawkabilly ex", "quantity": 1, "role": "Turn 1 Burst Draw" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Slither Wing", "quantity": 1, "role": "Single-Prize Attacker" },
+      { "name": "Radiant Greninja", "quantity": 1, "role": "Energy Discard & Draw" },
+      { "name": "Professor Sada's Vitality", "quantity": 4, "role": "Energy Acceleration" },
+      { "name": "Iono", "quantity": 2, "role": "Disruption" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Nest Ball", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Earthen Vessel", "quantity": 4, "role": "Energy Search" },
+      { "name": "Pokegear 3.0", "quantity": 4, "role": "Supporter Search" },
+      { "name": "Superior Energy Retrieval", "quantity": 3, "role": "Energy Recovery" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Switch Cart", "quantity": 2, "role": "Mobility & Heal" },
+      { "name": "Prime Catcher", "quantity": 1, "role": "ACE SPEC Gust" },
+      { "name": "Bravery Charm", "quantity": 2, "role": "HP Buff" },
+      { "name": "PokeStop", "quantity": 3, "role": "Item Mill Stadium" },
+      { "name": "Basic Grass Energy", "quantity": 7, "role": "Energy" },
+      { "name": "Basic Lightning Energy", "quantity": 4, "role": "Energy" },
+      { "name": "Basic Fighting Energy", "quantity": 4, "role": "Energy" }
+    ]
+  },
+  {
+    "slug": "gardevoir-ex-psychic",
+    "name": "Gardevoir ex Psychic Toolbox",
+    "archetype": "Gardevoir ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "Skill-intensive Psychic toolbox that turns discarded Psychic Energy into massive single-prize knockouts with Drifloon, Scream Tail, and Munkidori damage manipulation.",
+    "playGuide": {
+      "winCondition": "Trade 1-Prize attackers (Drifloon, Scream Tail) into opposing 2-Prize Pokemon ex while Munkidori moves self-inflicted Psychic Embrace damage onto the opponent's board.",
+      "setupTurns": [
+        "Turn 1: Bench 3 Ralts via Buddy-Buddy Poffin and discard Psychic Energy early with Radiant Greninja or Ultra Ball.",
+        "Turn 2: Evolve into Kirlia (Refinement) to cycle cards and flood the discard pile with Psychic Energy before evolving into Gardevoir ex."
+      ],
+      "keyCombos": [
+        "Gardevoir ex (Psychic Embrace) + Bravery Charm on Drifloon hits up to 300+ damage from a single-prize Basic!",
+        "Munkidori (Adrena-Brain) with 1 Darkness Energy heals 30 damage off your own Pokemon and places it anywhere on the opponent's board.",
+        "Scream Tail snipes low-HP benched support Pokemon for easy Prizes."
+      ],
+      "proTips": [
+        "Protect Gardevoir ex on the bench — let your 1-Prize attackers take hits so your opponent has to work through 6 full turns.",
+        "Attach Darkness Energy to Munkidori early so Adrena-Brain is active every turn."
+      ],
+      "watchOuts": [
+        "Darkness attackers (like Charizard ex) hit Gardevoir ex for Weakness — rely on Drifloon and Scream Tail rather than attacking with Gardevoir ex."
+      ]
+    },
+    "cards": [
+      { "name": "Ralts", "quantity": 4, "role": "Basic Starter" },
+      { "name": "Kirlia", "quantity": 4, "role": "Discard & Draw Engine" },
+      { "name": "Gardevoir ex", "quantity": 2, "role": "Energy Accelerator" },
+      { "name": "Drifloon", "quantity": 2, "role": "Main Single-Prize Attacker" },
+      { "name": "Scream Tail", "quantity": 1, "role": "Bench Sniper" },
+      { "name": "Munkidori", "quantity": 2, "role": "Damage Manipulation" },
+      { "name": "Flutter Mane", "quantity": 1, "role": "Ability Lock" },
+      { "name": "Radiant Greninja", "quantity": 1, "role": "Discard & Draw" },
+      { "name": "Iono", "quantity": 4, "role": "Draw & Disruption" },
+      { "name": "Arven", "quantity": 4, "role": "Tool & Item Search" },
+      { "name": "Professor Turo's Scenario", "quantity": 2, "role": "Heal & Scoop" },
+      { "name": "Buddy-Buddy Poffin", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Ultra Ball", "quantity": 3, "role": "Search & Energy Discard" },
+      { "name": "Earthen Vessel", "quantity": 2, "role": "Energy Search" },
+      { "name": "Counter Catcher", "quantity": 2, "role": "Comeback Gust" },
+      { "name": "Super Rod", "quantity": 2, "role": "Recovery" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Rare Candy", "quantity": 2, "role": "Evolution Shortcut" },
+      { "name": "Unfair Stamp", "quantity": 1, "role": "ACE SPEC Disruption" },
+      { "name": "Bravery Charm", "quantity": 2, "role": "Drifloon Damage Boost" },
+      { "name": "Technical Machine: Evolution", "quantity": 2, "role": "Turn 1 Setup" },
+      { "name": "Artazon", "quantity": 2, "role": "Basic Search Stadium" },
+      { "name": "Basic Psychic Energy", "quantity": 7, "role": "Energy" },
+      { "name": "Basic Darkness Energy", "quantity": 2, "role": "Munkidori Energy" }
+    ]
+  },
+  {
+    "slug": "glc-water-rain-dance",
+    "name": "GLC Water Rain Dance (Singleton)",
+    "archetype": "Water GLC",
+    "format": "glc",
+    "tier": "Popular",
+    "description": "Classic Gym Leader Challenge singleton Water deck combining energy acceleration, high-value single-prize attackers, and relentless draw support — great for collectors with 1-of cards!",
+    "playGuide": {
+      "winCondition": "Overwhelm opponents with efficient single-prize Water attackers powered by Baxcalibur/Frosmoth while drawing deep with Octillery and Inteleon.",
+      "setupTurns": [
+        "Turn 1: Prioritise Irida, Level Ball, and Dive Ball to establish Frigibax, Sobble, and Remoraid on the bench.",
+        "Turn 2: Evolve into Baxcalibur or Frosmoth and use Capacious Bucket + Superior Energy Retrieval to flood Water Energy onto your active attacker."
+      ],
+      "keyCombos": [
+        "Irida searches any Water Pokemon AND any Item (like Rare Candy or Dive Ball) in a single Supporter.",
+        "Baxcalibur + Superior Energy Retrieval lets you reload Wailord or Articuno in a single turn.",
+        "Inteleon (Shady Dealings) tutors any exact singleton Trainer from your 60-card deck."
+      ],
+      "proTips": [
+        "Check your Prize cards on your very first deck search — in singleton GLC, knowing whether Baxcalibur or Rare Candy is prized shapes your whole game plan.",
+        "Save VS Seeker and Pal Pad for high-impact Supporters like Guzma or Cynthia."
+      ],
+      "watchOuts": [
+        "Protect your sole energy accelerator (Baxcalibur/Frosmoth) — keep Rescue Stretcher or Ordinary Rod ready to recover it."
+      ]
+    },
+    "cards": [
+      { "name": "Frigibax", "quantity": 1, "role": "Accelerator Basic" },
+      { "name": "Arctibax", "quantity": 1, "role": "Accelerator Stage 1" },
+      { "name": "Baxcalibur", "quantity": 1, "role": "Energy Accelerator" },
+      { "name": "Sobble", "quantity": 1, "role": "Search Line" },
+      { "name": "Drizzile", "quantity": 1, "role": "Trainer Tutor" },
+      { "name": "Inteleon", "quantity": 1, "role": "Trainer Tutor" },
+      { "name": "Remoraid", "quantity": 1, "role": "Draw Line" },
+      { "name": "Octillery", "quantity": 1, "role": "Draw Engine" },
+      { "name": "Wailmer", "quantity": 1, "role": "Heavy Hitter" },
+      { "name": "Wailord", "quantity": 1, "role": "Heavy Hitter" },
+      { "name": "Articuno", "quantity": 1, "role": "Damage Boost / Attacker" },
+      { "name": "Manaphy", "quantity": 1, "role": "Bench Protection" },
+      { "name": "Lapras", "quantity": 1, "role": "Early Attacker" },
+      { "name": "Cramorant", "quantity": 1, "role": "Free Attacker" },
+      { "name": "Irida", "quantity": 1, "role": "Water Search Supporter" },
+      { "name": "Professor's Research", "quantity": 1, "role": "Burst Draw" },
+      { "name": "Cynthia", "quantity": 1, "role": "Shuffle Draw" },
+      { "name": "N", "quantity": 1, "role": "Comeback Disruption" },
+      { "name": "Iono", "quantity": 1, "role": "Disruption" },
+      { "name": "Colress's Experiment", "quantity": 1, "role": "Selection Draw" },
+      { "name": "Guzma", "quantity": 1, "role": "Gust & Switch" },
+      { "name": "Boss's Orders", "quantity": 1, "role": "Gust" },
+      { "name": "Nessa", "quantity": 1, "role": "Water Recovery" },
+      { "name": "Melony", "quantity": 1, "role": "Energy Acceleration" },
+      { "name": "Dive Ball", "quantity": 1, "role": "Water Search" },
+      { "name": "Level Ball", "quantity": 1, "role": "Basic Search" },
+      { "name": "Quick Ball", "quantity": 1, "role": "Basic Search" },
+      { "name": "Nest Ball", "quantity": 1, "role": "Basic Search" },
+      { "name": "Ultra Ball", "quantity": 1, "role": "Any Search" },
+      { "name": "Evolution Incense", "quantity": 1, "role": "Evolution Search" },
+      { "name": "Rare Candy", "quantity": 1, "role": "Evolution Shortcut" },
+      { "name": "Capacious Bucket", "quantity": 1, "role": "Water Energy Search" },
+      { "name": "Earthen Vessel", "quantity": 1, "role": "Energy Search" },
+      { "name": "Superior Energy Retrieval", "quantity": 1, "role": "Energy Recovery" },
+      { "name": "Super Rod", "quantity": 1, "role": "Recovery" },
+      { "name": "Rescue Stretcher", "quantity": 1, "role": "Pokemon Recovery" },
+      { "name": "VS Seeker", "quantity": 1, "role": "Supporter Recovery" },
+      { "name": "Float Stone", "quantity": 1, "role": "Free Retreat" },
+      { "name": "Air Balloon", "quantity": 1, "role": "Mobility" },
+      { "name": "Brooklet Hill", "quantity": 1, "role": "Water Stadium" },
+      { "name": "Basic Water Energy", "quantity": 20, "role": "Energy" }
+    ]
+  }
+]

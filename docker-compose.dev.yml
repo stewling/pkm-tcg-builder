@@ -1,0 +1,15 @@
+# Optional override to build locally instead of pulling from GHCR:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pkm-tcg-builder:local
+
+  sync-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pkm-tcg-builder:local

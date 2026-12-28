@@ -1,0 +1,60 @@
+# ==============================================================================
+# PKM TCG Builder — Production Docker Compose (Port 1515 + GHCR Image)
+# ==============================================================================
+# Usage (once published to GitHub Container Registry):
+#   1. Copy .env.example to .env and fill in strong passwords/secrets
+#   2. Set IMAGE_REPO in .env if overriding (defaults to ghcr.io/stewling/pkm-tcg-builder:latest)
+#   3. Run: docker compose pull && docker compose up -d
+# ==============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pkmbuilder}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pkm_tcg_builder}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pkmbuilder} -d ${POSTGRES_DB:-pkm_tcg_builder}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    image: ${IMAGE_REPO:-ghcr.io/stewling/pkm-tcg-builder:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${HOST_PORT:-1515}:1515"
+    env_file:
+      - .env
+    environment:
+      PORT: 1515
+      MEDIA_CACHE_DIR: /data/media-cache
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pkmbuilder}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pkm_tcg_builder}
+    volumes:
+      - media_cache:/data/media-cache
+
+  sync-worker:
+    image: ${IMAGE_REPO:-ghcr.io/stewling/pkm-tcg-builder:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["npx", "tsx", "src/worker/index.ts"]
+    env_file:
+      - .env
+    environment:
+      MEDIA_CACHE_DIR: /data/media-cache
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pkmbuilder}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pkm_tcg_builder}
+    volumes:
+      - media_cache:/data/media-cache
+
+volumes:
+  pgdata:
+  media_cache:

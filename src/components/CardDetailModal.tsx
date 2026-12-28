@@ -1,0 +1,430 @@
+"use client";
+
+import React, { useState } from "react";
+import { Award, Heart, Plus, ShieldAlert, X } from "lucide-react";
+import { UkSinglesLinks } from "./UkSinglesLinks";
+import type { CardAbility, CardAttack } from "@/db/schema";
+
+export interface ExplorerCard {
+  id: string;
+  setId: string;
+  setName: string;
+  setSeries?: string;
+  ptcgoCode?: string | null;
+  localId: string;
+  name: string;
+  supertype: string;
+  subtypes: string[];
+  hp: number | null;
+  types: string[];
+  evolvesFrom?: string | null;
+  abilities: CardAbility[];
+  attacks: CardAttack[];
+  retreatCost: number | null;
+  regulationMark: string | null;
+  rarity: string | null;
+  roleTags: string[];
+  rulesText?: string | null;
+  thumbUrl: string;
+  highResUrl: string;
+  ownedUngraded?: number;
+  ownedGraded?: number;
+  inWishlist?: boolean;
+}
+
+export function CardDetailModal({
+  card,
+  onClose,
+  onUpdated,
+}: {
+  card: ExplorerCard;
+  onClose: () => void;
+  onUpdated?: () => void;
+}) {
+  const [variant, setVariant] = useState("normal");
+  const [condition, setCondition] = useState("NM");
+  const [quantity, setQuantity] = useState(1);
+  const [isGraded, setIsGraded] = useState(false);
+  const [gradingCompany, setGradingCompany] = useState("ACE");
+  const [gradeValue, setGradeValue] = useState("10");
+  const [forTradeQty, setForTradeQty] = useState(0);
+  const [binderTag, setBinderTag] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [wished, setWished] = useState(Boolean(card.inWishlist));
+
+  const addToCollection = async () => {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/collection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cardId: card.id,
+          variant,
+          condition,
+          isGraded,
+          gradingCompany: isGraded ? gradingCompany : null,
+          gradeValue: isGraded ? gradeValue : null,
+          quantity,
+          forTradeQty: isGraded ? 0 : forTradeQty,
+          binderTag,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback(data.error ?? "Failed to add card");
+      } else {
+        setFeedback(
+          isGraded
+            ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
+            : `Added ${quantity}× ${card.name} (${variant}) to your collection!`
+        );
+        onUpdated?.();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleWishlist = async () => {
+    if (wished) {
+      await fetch(`/api/wishlist?cardId=${encodeURIComponent(card.id)}`, {
+        method: "DELETE",
+      });
+      setWished(false);
+      setFeedback("Removed from Wishlist.");
+    } else {
+      await fetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cardId: card.id,
+          desiredVariant: variant,
+          desiredQuantity: 1,
+          priority: "normal",
+        }),
+      });
+      setWished(true);
+      setFeedback("Added to your Wishlist!");
+    }
+    onUpdated?.();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 p-0 md:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl md:rounded-2xl border p-5 space-y-5"
+        style={{ backgroundColor: "var(--surface)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold leading-tight">{card.name}</h2>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+              {card.setName} · #{card.localId}
+              {card.rarity ? ` · ${card.rarity}` : ""}
+              {card.regulationMark ? ` · Reg ${card.regulationMark}` : ""}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl"
+            style={{ backgroundColor: "var(--surface-2)" }}
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col items-center">
+            <img
+              src={card.highResUrl || card.thumbUrl}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src =
+                  card.thumbUrl || "/card-placeholder.svg";
+              }}
+              alt={card.name}
+              className="w-56 sm:w-full max-w-[260px] rounded-xl shadow-lg"
+            />
+            <div className="flex flex-wrap gap-1.5 mt-3 justify-center">
+              {card.hp ? (
+                <span
+                  className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  HP {card.hp}
+                </span>
+              ) : null}
+              {card.types.map((t) => (
+                <span
+                  key={t}
+                  className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  {t}
+                </span>
+              ))}
+              {card.subtypes.map((s) => (
+                <span
+                  key={s}
+                  className="text-xs px-2 py-0.5 rounded-full"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  {s}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {/* Abilities & Attacks */}
+            {card.abilities.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                  Abilities
+                </div>
+                {card.abilities.map((ab, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-xl text-xs"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                  >
+                    <div className="font-bold">{ab.name}</div>
+                    <p className="mt-0.5 opacity-85">{ab.effect}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {card.attacks.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                  Attacks
+                </div>
+                {card.attacks.map((atk, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-xl text-xs"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                  >
+                    <div className="flex justify-between font-bold">
+                      <span>
+                        {atk.name}{" "}
+                        <span className="opacity-65 font-normal">
+                          [{atk.cost.join(", ") || "Free"}]
+                        </span>
+                      </span>
+                      <span>{atk.damage}</span>
+                    </div>
+                    {atk.effect && (
+                      <p className="mt-0.5 opacity-85">{atk.effect}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {card.rulesText && (
+              <p
+                className="text-xs p-2.5 rounded-xl"
+                style={{ backgroundColor: "var(--surface-2)" }}
+              >
+                {card.rulesText}
+              </p>
+            )}
+
+            {/* Add to Collection Controls */}
+            <div
+              className="p-3.5 rounded-2xl border space-y-3"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="text-xs font-bold uppercase tracking-wide">
+                Add to Collection
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] opacity-75">Variant</label>
+                  <select
+                    value={variant}
+                    onChange={(e) => setVariant(e.target.value)}
+                    className="input-field text-xs mt-0.5"
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="reverse">Reverse Holo</option>
+                    <option value="holo">Holo</option>
+                    <option value="promo">Promo</option>
+                    <option value="firstEdition">1st Edition</option>
+                    <option value="stamped">Stamped</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] opacity-75">Quantity</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={quantity}
+                    onChange={(e) =>
+                      setQuantity(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="input-field text-xs mt-0.5"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] opacity-75">Condition</label>
+                  <select
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value)}
+                    className="input-field text-xs mt-0.5"
+                  >
+                    <option value="NM">Near Mint (NM)</option>
+                    <option value="LP">Lightly Played (LP)</option>
+                    <option value="MP">Moderately Played (MP)</option>
+                    <option value="HP">Heavily Played (HP)</option>
+                    <option value="DMG">Damaged (DMG)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] opacity-75">Binder Tag</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Trade Binder"
+                    value={binderTag}
+                    onChange={(e) => setBinderTag(e.target.value)}
+                    className="input-field text-xs mt-0.5"
+                  />
+                </div>
+              </div>
+
+              {/* Optional Graded Slab Toggle */}
+              <label className="flex items-center gap-2 text-xs cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={isGraded}
+                  onChange={(e) => setIsGraded(e.target.checked)}
+                  className="w-4 h-4 accent-current"
+                />
+                <Award className="w-4 h-4" />
+                <span className="font-medium">Graded Slab (ACE / PSA / CGC / BGS)</span>
+              </label>
+
+              {isGraded ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={gradingCompany}
+                      onChange={(e) => setGradingCompany(e.target.value)}
+                      className="input-field text-xs"
+                    >
+                      <option value="ACE">ACE Grading (UK)</option>
+                      <option value="PSA">PSA</option>
+                      <option value="CGC">CGC</option>
+                      <option value="BGS">Beckett (BGS)</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={gradeValue}
+                      onChange={(e) => setGradeValue(e.target.value)}
+                      placeholder="Grade (e.g. 10)"
+                      className="input-field text-xs"
+                    />
+                  </div>
+                  <p
+                    className="text-[11px] flex items-start gap-1.5"
+                    style={{ color: "var(--warning)" }}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Graded slabs are added to your Collector Binder only and are excluded from the playable Deck Builder pool.
+                    </span>
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] opacity-75">
+                    Spares marked For Trade
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={quantity}
+                    value={forTradeQty}
+                    onChange={(e) =>
+                      setForTradeQty(
+                        Math.min(quantity, Math.max(0, Number(e.target.value) || 0))
+                      )
+                    }
+                    className="input-field text-xs w-20"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={addToCollection}
+                  disabled={saving}
+                  className="btn-primary flex-1 flex items-center justify-center gap-1.5 text-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{saving ? "Adding..." : "Add to Collection"}</span>
+                </button>
+                <button
+                  onClick={toggleWishlist}
+                  className="btn-secondary flex items-center justify-center gap-1.5 px-3"
+                  title={wished ? "Remove from Wishlist" : "Add to Wishlist"}
+                  style={{
+                    color: wished ? "var(--danger)" : "var(--text)",
+                  }}
+                >
+                  <Heart
+                    className="w-4 h-4"
+                    fill={wished ? "currentColor" : "none"}
+                  />
+                </button>
+              </div>
+
+              {feedback && (
+                <p
+                  className="text-xs font-medium"
+                  style={{ color: "var(--success)" }}
+                >
+                  {feedback}
+                </p>
+              )}
+            </div>
+
+            {/* Buy UK Singles Links */}
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
+                Buy UK Singles
+              </div>
+              <UkSinglesLinks
+                card={{
+                  name: card.name,
+                  localId: card.localId,
+                  setName: card.setName,
+                  ptcgoCode: card.ptcgoCode,
+                }}
+                compact
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

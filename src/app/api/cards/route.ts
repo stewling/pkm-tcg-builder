@@ -1,0 +1,177 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, eq, ilike, inArray, or, sql, asc } from "drizzle-orm";
+import { db } from "@/db";
+import { cards, cardSets, collectionItems, wishlistItems } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
+import { toMediaUrl } from "@/lib/media-cache";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  const user = await getCurrentUser();
+  const sp = req.nextUrl.searchParams;
+
+  const q = (sp.get("q") ?? "").trim();
+  const setId = (sp.get("setId") ?? "").trim();
+  const supertype = (sp.get("supertype") ?? "").trim();
+  const typeFilter = (sp.get("type") ?? "").trim();
+  const regulationMark = (sp.get("regulationMark") ?? "").trim();
+  const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
+  const limit = Math.min(
+    60,
+    Math.max(1, Number.parseInt(sp.get("limit") ?? "24", 10) || 24)
+  );
+  const offset = (page - 1) * limit;
+
+  const conditions = [];
+
+  if (setId) {
+    conditions.push(eq(cards.setId, setId));
+  }
+  if (supertype) {
+    conditions.push(ilike(cards.supertype, supertype));
+  }
+  if (typeFilter) {
+    conditions.push(sql`${cards.types} @> ${JSON.stringify([typeFilter])}::jsonb`);
+  }
+  if (regulationMark) {
+    conditions.push(eq(cards.regulationMark, regulationMark.toUpperCase()));
+  }
+
+  // Smart shorthand lookup: e.g. "SVI 125", "sv03 125", "125/197", or name/text search
+  if (q) {
+    const shorthandMatch = q.match(/^([a-zA-Z0-9]{2,6})\s+#?(\d{1,3}[a-z]?)(?:\/\d+)?$/);
+    const fracMatch = q.match(/^#?(\d{1,3}[a-z]?)\/\d+$/);
+
+    if (shorthandMatch) {
+      const code = shorthandMatch[1];
+      const num = shorthandMatch[2].replace(/^0+(?=\d)/, "");
+      conditions.push(
+        and(
+          or(
+            ilike(cardSets.ptcgoCode, code),
+            ilike(cards.setId, `${code}%`),
+            ilike(cardSets.name, `%${code}%`)
+          ),
+          or(eq(cards.localId, num), eq(cards.localId, shorthandMatch[2]))
+        )
+      );
+    } else if (fracMatch) {
+      const num = fracMatch[1].replace(/^0+(?=\d)/, "");
+      conditions.push(or(eq(cards.localId, num), eq(cards.localId, fracMatch[1])));
+    } else {
+      const pattern = `%${q}%`;
+      conditions.push(
+        or(
+          ilike(cards.name, pattern),
+          ilike(cards.localId, pattern),
+          ilike(cards.rulesText, pattern),
+          ilike(cardSets.name, pattern)
+        )
+      );
+    }
+  }
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const rows = await db
+    .select({
+      id: cards.id,
+      setId: cards.setId,
+      setName: cardSets.name,
+      setSeries: cardSets.series,
+      ptcgoCode: cardSets.ptcgoCode,
+      localId: cards.localId,
+      name: cards.name,
+      supertype: cards.supertype,
+      subtypes: cards.subtypes,
+      hp: cards.hp,
+      types: cards.types,
+      evolvesFrom: cards.evolvesFrom,
+      abilities: cards.abilities,
+      attacks: cards.attacks,
+      weaknesses: cards.weaknesses,
+      retreatCost: cards.retreatCost,
+      regulationMark: cards.regulationMark,
+      legalities: cards.legalities,
+      rarity: cards.rarity,
+      variants: cards.variants,
+      roleTags: cards.roleTags,
+      rulesText: cards.rulesText,
+      imageSmall: cards.imageSmall,
+      imageLarge: cards.imageLarge,
+      localThumbPath: cards.localThumbPath,
+      localHighResPath: cards.localHighResPath,
+    })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .where(whereClause)
+    .orderBy(asc(cards.setId), asc(cards.localId))
+    .limit(limit)
+    .offset(offset);
+
+  const [{ total }] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(cards)
+    .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .where(whereClause);
+
+  // Attach logged-in user's owned (ungraded + graded) and wishlist flags
+  const ownedMap = new Map<string, { ungraded: number; graded: number }>();
+  const wishSet = new Set<string>();
+
+  if (user && rows.length > 0) {
+    const cardIds = rows.map((r) => r.id);
+    const colRows = await db
+      .select({
+        cardId: collectionItems.cardId,
+        isGraded: collectionItems.isGraded,
+        quantity: collectionItems.quantity,
+      })
+      .from(collectionItems)
+      .where(
+        and(
+          eq(collectionItems.userId, user.id),
+          inArray(collectionItems.cardId, cardIds)
+        )
+      );
+
+    for (const c of colRows) {
+      const curr = ownedMap.get(c.cardId) ?? { ungraded: 0, graded: 0 };
+      if (c.isGraded) curr.graded += c.quantity;
+      else curr.ungraded += c.quantity;
+      ownedMap.set(c.cardId, curr);
+    }
+
+    const wishRows = await db
+      .select({ cardId: wishlistItems.cardId })
+      .from(wishlistItems)
+      .where(
+        and(
+          eq(wishlistItems.userId, user.id),
+          inArray(wishlistItems.cardId, cardIds)
+        )
+      );
+    for (const w of wishRows) wishSet.add(w.cardId);
+  }
+
+  return NextResponse.json({
+    cards: rows.map((r) => ({
+      ...r,
+      thumbUrl: toMediaUrl(r.localThumbPath, r.imageSmall),
+      highResUrl: toMediaUrl(
+        r.localHighResPath || `cards/${r.setId}/${r.id}_lg.webp`,
+        r.imageLarge || r.imageSmall
+      ),
+      ownedUngraded: ownedMap.get(r.id)?.ungraded ?? 0,
+      ownedGraded: ownedMap.get(r.id)?.graded ?? 0,
+      inWishlist: wishSet.has(r.id),
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  });
+}
