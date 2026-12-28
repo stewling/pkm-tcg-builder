@@ -21,10 +21,10 @@
 | :--- | :--- |
 | **UK Card Catalog & Local Caching** | Full English/UK Pokémon TCG catalog cached locally on your server (cards, artwork WebPs, set logos, visual fingerprints, format rules, banlists & 10 Meta decks). Automated weekly background sync + Admin-only **Sync Now** button. Works reliably behind reverse proxies with zero remote CDN dependency at runtime. |
 | **9-Pocket Binder & Custom Collections** | Visual **3×3 9-Pocket Binder** (default) or **List View** with 3D holographic tilt/shimmer, **Favourites**, **Custom Collections** (e.g. a *Ditto Binder*), **Collector-Only deck locks**, Standard vs. Master Set completion with official set logos, and **ACE / PSA / CGC / BGS graded slabs** (automatically excluded from playable decks). |
-| **National Pokédex (Gen 1–9)** | Game-style **1,025-species National Pokédex** (`#0001 Bulbasaur` → `#1025 Pecharunt`) divided by Generations 1–9 with overall & per-region catch percentages, **uniform official Pokémon character artwork cached locally on your server** (full colour for caught species, dimmed monochrome for missing species — zero card-art clutter or missing placeholders), and instant UK catalog hunting for missing Pokémon. |
+| **National Pokédex (Gen 1–9)** | Game-style **1,025-species National Pokédex** (`#0001 Bulbasaur` → `#1025 Pecharunt`) divided by Generations 1–9 with overall & per-region catch percentages, **uniform official Pokémon character artwork cached locally on your server** (full colour for caught species, dimmed monochrome for missing species — zero card-art clutter or missing placeholders), and **exact species-matched** UK catalog hunting (e.g. *Mew* excludes *Mewtwo*). |
 | **UK GBP Prices & Valuations** | Weekly-synced **Min / Average / Max UK GBP (£)** market prices per card & variant (Cardmarket EUR + TCGplayer USD → GBP), total **Collection Valuation**, **Custom Collection values**, **Wishlist cost**, and **Full Deck + Missing Cards Cost** before you commit to buying. |
 | **UK Card Explorer & Rapid Mass Add** | Search by name, move text, or shorthand (`SVI 125`), **Hide Owned Cards** filter, full set display without pagination, and **Mass Select with per-card `- / +` quantities** to log booster openings in seconds. |
-| **Offline-First Camera Card Scanner** | Local server-side matching using **auto card-edge cropping, visual fingerprints (pHash + colour histogram), and bundled Tesseract OCR (0 AI credits)** — with optional multi-provider AI Vision fallback (**Google Gemini, Groq, OpenRouter, Ollama local, OpenAI, or Claude**) for heavy holo glare. |
+| **Offline-First Camera Card Scanner** | Local server-side matching using **auto card-edge cropping, visual fingerprints (pHash + colour histogram), and multi-token + HP local Tesseract OCR (0 AI credits)** — with optional multi-provider AI Vision fallback (**Google Gemini, Groq, OpenRouter `:free`, Ollama local, OpenAI, or Claude**) featuring **live model auto-discovery** and **editable Admin AI credit guardrails**. |
 | **Strategy Deck Builder & Meta Decks** | Build legal 60-card decks by **Type, Pokémon, Move/Mechanic, Playstyle**, or **Surprise Me!** across *Unlimited, Standard, Expanded, and GLC*. Smart **Playability & Energy-Matching rules** stop unworkable decks, plus **Visual Deck Spread**, **How to Play Tips**, **Opening Hand Simulator**, **Cross-Deck Card Reuse Alerts**, **PTCGL Export**, **Share Links**, **UK A4 Paper Proxies**, and **10 Popular & Meta Decks** with *Save for Later*. |
 | **Wishlist, UK Retailers & Trades** | Card Wishlist with UK singles links (*Cardmarket, Chaos Cards, Magic Madhouse, Total Cards, Zatu Games, eBay UK*), **UK A4 Printable Wishlist** (with optional card photos), and privacy-first **Opt-In Friend Trade Matching**. |
 | **20 Themes, Spreadsheets & Multi-User** | **20 selectable themes** (3 Standard + 17 Pokémon Light & Dark themes) inside a compact Settings picker, **Excel / Google Sheets (`.xlsx`) + CSV + JSON** export/import, confirmed **Collection Reset**, iOS/Android home-screen PNG PWA icons, and invite-gated multi-user accounts. |
@@ -199,16 +199,16 @@ docker compose pull && docker compose up -d
 - Deterministic 60-card strategy deck builder, playability checks & 10 Meta decks
 
 ### Optional: Multi-Provider AI Vision & Deck Builder (Free Tiers & Self-Hosted Supported!)
-Configure **any one** — or **multiple together** as an automatic fallback chain (if one free tier hits a rate limit, PKM TCG Builder rolls over to the next configured provider automatically):
+Configure **any one** — or **multiple together** as an automatic fallback chain (if one free tier hits a rate limit or rotates models, PKM TCG Builder automatically rolls over to the next configured provider or discovers active free models live):
 
-| Provider | Free Tier? | Default Vision Model | Where to Get Key | `.env` Variable |
-| :--- | :--- | :--- | :--- | :--- |
-| **Google Gemini** | **Free Tier** | `gemini-2.5-flash` | <https://aistudio.google.com/apikey> | `GEMINI_API_KEY=` |
-| **Groq** | **Free Tier** | `qwen/qwen3.8-27b` | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
-| **OpenRouter** | **Free `:free` Models** | `google/gemma-4-26b-a4b-it:free` | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
-| **Ollama / LM Studio** | **100% Free Local** | `llama3.2-vision` | <https://ollama.com> | `OLLAMA_BASE_URL=` |
-| **OpenAI** | Paid | `gpt-4o-mini` | <https://platform.openai.com/api-keys> | `OPENAI_API_KEY=` |
-| **Anthropic Claude** | Paid | `claude-3-5-haiku-latest` | <https://console.anthropic.com/settings/keys> | `ANTHROPIC_API_KEY=` |
+| Provider | Free Tier? | Default Vision Model | Default Deck Model | Where to Get Key | `.env` Variable |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Google Gemini** | **Free Tier** | `gemini-2.5-flash` | `gemini-2.5-flash` | <https://aistudio.google.com/apikey> | `GEMINI_API_KEY=` |
+| **Groq** | **Free Tier** | `qwen/qwen3.8-27b` *(auto-discovers active)* | `openai/gpt-oss-120b` | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
+| **OpenRouter** | **Free `:free` Models** | `google/gemma-4-26b-a4b-it:free` *(auto-rotates `:free`)* | `google/gemma-4-26b-a4b-it:free` | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
+| **Ollama / LM Studio** | **100% Free Local** | `llama3.2-vision` | `llama3.2` | <https://ollama.com> | `OLLAMA_BASE_URL=` |
+| **OpenAI** | Paid | `gpt-4o-mini` | `gpt-4o-mini` | <https://platform.openai.com/api-keys> | `OPENAI_API_KEY=` |
+| **Anthropic Claude** | Paid | `claude-3-5-haiku-latest` | `claude-3-5-haiku-latest` | <https://console.anthropic.com/settings/keys> | `ANTHROPIC_API_KEY=` |
 
 Example `.env` using a **£0/month multi-provider free fallback chain** + credit guardrails:
 ```env
@@ -223,7 +223,8 @@ AI_USER_DAILY_DECK_LIMIT=10
 AI_GLOBAL_MONTHLY_TOKEN_BUDGET=5000000
 ```
 
-Friends can also pick their own personal provider & enter their own key (encrypted at rest with `AES-256-GCM`) under **Settings & Themes → Optional Personal AI Provider**.
+- **Live Editable Admin Guardrails**: Admins can adjust all daily caps, burst limits, and the **Global Monthly Token Budget** (or set any cap to `0` to pause shared AI credits immediately) right from **Settings → Server Admin → Edit Guardrails** without restarting Docker.
+- **Personal Friend Keys**: Users can also pick their own personal provider & enter their own key (encrypted at rest with `AES-256-GCM`) under **Settings & Themes → Optional Personal AI Provider**.
 
 See **[docs/AI_SETUP.md](docs/AI_SETUP.md)** for full provider setup, Ollama instructions, and credit-protection guardrails.
 

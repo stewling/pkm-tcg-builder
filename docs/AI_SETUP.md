@@ -14,14 +14,14 @@ Adding one or more **AI providers** is **completely optional**, and unlocks:
 
 You can configure **any one** — or **several together** as an automatic fallback chain (if one free tier hits a rate limit, PKM TCG Builder automatically tries the next configured provider!):
 
-| Provider | Cost / Free Tier | Default Vision Model | Signup / Info | `.env` Key |
-| :--- | :--- | :--- | :--- | :--- |
-| **Google Gemini** | **Generous Free Tier** | `gemini-2.5-flash` | <https://aistudio.google.com/apikey> | `GEMINI_API_KEY=` |
-| **Groq** | **Generous Free Tier** | `qwen/qwen3.8-27b` (auto-discovers active models) | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
-| **OpenRouter** | **Free `:free` Models** | `google/gemma-4-26b-a4b-it:free` (auto-rotates `:free` models) | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
-| **Ollama / LM Studio** | **100% Free Local** | `llama3.2-vision` (or `qwen2.5vl`) | <https://ollama.com> | `OLLAMA_BASE_URL=` |
-| **OpenAI** | Paid (Pay-as-you-go) | `gpt-4o-mini` | <https://platform.openai.com/api-keys> | `OPENAI_API_KEY=` |
-| **Anthropic Claude** | Paid (Pay-as-you-go) | `claude-3-5-haiku-latest` | <https://console.anthropic.com/settings/keys> | `ANTHROPIC_API_KEY=` |
+| Provider | Cost / Free Tier | Default Vision Model | Default Deck Model | Signup / Info | `.env` Key |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Google Gemini** | **Generous Free Tier** | `gemini-2.5-flash` | `gemini-2.5-flash` | <https://aistudio.google.com/apikey> | `GEMINI_API_KEY=` |
+| **Groq** | **Generous Free Tier** | `qwen/qwen3.8-27b` *(auto-discovers active)* | `openai/gpt-oss-120b` | <https://console.groq.com/keys> | `GROQ_API_KEY=` |
+| **OpenRouter** | **Free `:free` Models** | `google/gemma-4-26b-a4b-it:free` *(auto-rotates `:free`)* | `google/gemma-4-26b-a4b-it:free` | <https://openrouter.ai/keys> | `OPENROUTER_API_KEY=` |
+| **Ollama / LM Studio** | **100% Free Local** | `llama3.2-vision` (or `qwen2.5vl`) | `llama3.2` | <https://ollama.com> | `OLLAMA_BASE_URL=` |
+| **OpenAI** | Paid (Pay-as-you-go) | `gpt-4o-mini` | `gpt-4o-mini` | <https://platform.openai.com/api-keys> | `OPENAI_API_KEY=` |
+| **Anthropic Claude** | Paid (Pay-as-you-go) | `claude-3-5-haiku-latest` | `claude-3-5-haiku-latest` | <https://console.anthropic.com/settings/keys> | `ANTHROPIC_API_KEY=` |
 
 ---
 
@@ -36,7 +36,7 @@ GEMINI_API_KEY=AIzaSy...
 GROQ_API_KEY=gsk_...
 OPENROUTER_API_KEY=sk-or-v1-...
 ```
-If Gemini hits a free-tier rate limit, card scanning automatically rolls over to **Groq Llama 4 Vision**, then **OpenRouter**!
+If Gemini hits a free-tier rate limit, card scanning automatically rolls over to **Groq Vision (`qwen/qwen3.8-27b`)**, then **OpenRouter (`google/gemma-4-26b-a4b-it:free`)** — and both Groq & OpenRouter automatically discover active fallback models if a model is ever retired!
 
 ### Option B — 100% Private Local Vision with Ollama (£0/month, Zero Cloud)
 If you run [Ollama](https://ollama.com) (or LM Studio) on your home server or PC:
