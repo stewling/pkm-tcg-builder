@@ -13,11 +13,12 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Bundle Tesseract English traineddata locally inside the image (zero runtime CDN fetches!)
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+# Bundle Tesseract English traineddata locally from Debian Bookworm (zero external URL flakiness or runtime CDN fetches!)
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-eng \
   && mkdir -p /app/assets/tessdata \
-  && curl -fsSL https://github.com/naptha/tessdata/raw/gh-pages/4.0.0_fast/eng.traineddata.gz \
-     -o /app/assets/tessdata/eng.traineddata.gz \
+  && TESS_FILE="$(find /usr/share/tesseract-ocr -name 'eng.traineddata' | head -n 1)" \
+  && test -s "$TESS_FILE" \
+  && gzip -c "$TESS_FILE" > /app/assets/tessdata/eng.traineddata.gz \
   && rm -rf /var/lib/apt/lists/*
 
 ENV NEXT_TELEMETRY_DISABLED=1
