@@ -105,9 +105,10 @@ export async function POST(req: NextRequest) {
         };
       }
 
+      // Run full Visual + OCR per pocket (not skipping OCR) for higher binder accuracy
       const match = await matchSingleCardLocally(pocket.buffer, {
-        skipAutoCrop: true,
-        fastMode: true,
+        skipAutoCrop: false,
+        fastMode: false,
         limit: 3,
       });
 

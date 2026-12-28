@@ -47,7 +47,38 @@ describe("Local Visual Card Fingerprinting (Tier 1 Offline Scanner)", () => {
     const sameScore = scoreVisualMatch(fpA, fpAComp);
     const diffScore = scoreVisualMatch(fpA, fpB);
 
-    expect(sameScore).toBeGreaterThan(0.9);
-    expect(diffScore).toBeLessThan(0.6);
+    expect(sameScore).toBeGreaterThan(0.85);
+    expect(diffScore).toBeLessThan(0.35);
+  });
+
+  it("strongly penalizes opposite card colours (e.g. Purple Psychic vs Green Grass)", async () => {
+    const purpleCard = await sharp(
+      Buffer.from(`
+        <svg width="252" height="352" xmlns="http://www.w3.org/2000/svg">
+          <rect width="252" height="352" fill="#9333ea"/>
+          <rect x="20" y="42" width="212" height="144" fill="#c084fc"/>
+          <circle cx="126" cy="114" r="45" fill="#581c87"/>
+        </svg>
+      `)
+    )
+      .jpeg()
+      .toBuffer();
+
+    const greenCard = await sharp(
+      Buffer.from(`
+        <svg width="252" height="352" xmlns="http://www.w3.org/2000/svg">
+          <rect width="252" height="352" fill="#16a34a"/>
+          <rect x="20" y="42" width="212" height="144" fill="#86efac"/>
+          <circle cx="126" cy="114" r="45" fill="#14532d"/>
+        </svg>
+      `)
+    )
+      .jpeg()
+      .toBuffer();
+
+    const fpPurple = await computeVisualFingerprint(purpleCard);
+    const fpGreen = await computeVisualFingerprint(greenCard);
+    // Even with identical geometric shapes, opposite colours must NOT high-match
+    expect(scoreVisualMatch(fpPurple, fpGreen)).toBeLessThan(0.5);
   });
 });

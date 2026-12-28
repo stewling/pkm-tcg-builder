@@ -6,7 +6,9 @@ import {
   Award,
   Camera,
   Check,
+  Flashlight,
   FolderHeart,
+  Focus,
   Grid3X3,
   Lock,
   Minus,
@@ -16,11 +18,13 @@ import {
   ScanLine,
   Search,
   Sparkles,
+  SwitchCamera,
   Undo2,
   Upload,
   WifiOff,
   X,
   Zap,
+  ZoomIn,
 } from "lucide-react";
 import { formatGbp } from "@/lib/pricing";
 
@@ -63,7 +67,6 @@ interface BinderSlot {
   topConfidence: number;
   ocrSummary: { name: string | null; number: string | null; hp: number | null };
   candidates: ScanCandidate[];
-  // Editable review state per slot
   included: boolean;
   selectedCandidateIdx: number;
   quantity: number;
@@ -78,6 +81,13 @@ interface CustomCollectionOption {
   excludeFromDecks: boolean;
 }
 
+interface ExtendedTrackCapabilities extends MediaTrackCapabilities {
+  zoom?: { min: number; max: number; step: number };
+  torch?: boolean;
+  focusMode?: string[];
+  exposureMode?: string[];
+}
+
 type BinderLayoutId = "3x3" | "2x2" | "3x4";
 
 const LAYOUT_META: Record<
@@ -86,8 +96,15 @@ const LAYOUT_META: Record<
 > = {
   "3x3": { rows: 3, cols: 3, label: "9-Pocket (3×3)", aspect: "aspect-[63/88]" },
   "2x2": { rows: 2, cols: 2, label: "4-Pocket (2×2)", aspect: "aspect-[63/88]" },
-  "3x4": { rows: 4, cols: 3, label: "12-Pocket (3×4)", aspect: "aspect-[189/352]" },
+  "3x4": {
+    rows: 4,
+    cols: 3,
+    label: "12-Pocket (3×4)",
+    aspect: "aspect-[189/352]",
+  },
 };
+
+const LENS_STORAGE_KEY = "pkm_scanner_device_id";
 
 function playScanChime() {
   try {
@@ -135,6 +152,26 @@ function frameStdDev(a: Uint8Array): number {
   return Math.sqrt(Math.max(0, sumSq / a.length - mean * mean));
 }
 
+/**
+ * Fast edge-gradient sharpness score on a 64x88 grayscale crop.
+ * Prevents Auto-Scan from firing on smeared out-of-focus close-ups.
+ */
+function frameSharpness(gray: Uint8Array, w: number, h: number): number {
+  if (gray.length < w * h) return 0;
+  let sum = 0;
+  let count = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx = Math.abs(gray[i + 1] - gray[i - 1]);
+      const gy = Math.abs(gray[i + w] - gray[i - w]);
+      sum += gx + gy;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 0;
+}
+
 async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
   const res = await fetch(dataUrl);
   return res.blob();
@@ -145,7 +182,7 @@ export default function ScannerPage() {
   const guideRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // Stability detection refs for Live Auto-Scan (zero re-renders during motion checks)
+  // Stability + sharpness detection refs for Live Auto-Scan
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevSampleRef = useRef<Uint8Array | null>(null);
   const lastScannedSampleRef = useRef<Uint8Array | null>(null);
@@ -157,12 +194,24 @@ export default function ScannerPage() {
   const [autoScanEnabled, setAutoScanEnabled] = useState(false);
   const [turboAutoAdd, setTurboAutoAdd] = useState(false);
   const [autoStatus, setAutoStatus] = useState<
-    "idle" | "aiming" | "steady" | "scanning" | "matched"
+    "idle" | "aiming" | "blurry" | "steady" | "scanning" | "matched"
   >("idle");
 
-  // Camera state
+  // Camera hardware controls (HD stream, Zoom, Lens Switcher, Torch, Tap-to-Refocus)
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRes, setCameraRes] = useState<string>("");
+  const [rearDevices, setRearDevices] = useState<MediaDeviceInfo[]>([]);
+  const [activeDeviceId, setActiveDeviceId] = useState<string>("");
+  const [zoomRange, setZoomRange] = useState<{
+    min: number;
+    max: number;
+    step: number;
+  } | null>(null);
+  const [zoomValue, setZoomValue] = useState<number>(1);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [focusPulse, setFocusPulse] = useState(false);
   const [scanning, setScanning] = useState(false);
 
   // Single-card manual capture & live overlay state
@@ -218,57 +267,238 @@ export default function ScannerPage() {
       .catch(() => {});
   }, []);
 
-  const startCamera = useCallback(async () => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia
-    ) {
-      setCameraError(
-        "Live camera unavailable (requires HTTPS or camera permission). Use Photo / Upload below."
-      );
-      return;
-    }
-
+  const applyCameraZoom = useCallback(async (nextZoom: number) => {
+    const track = streamRef.current?.getVideoTracks()?.[0];
+    if (!track) return;
     try {
-      const existing = streamRef.current;
-      const isLive =
-        existing &&
-        existing.getVideoTracks().some((t) => t.readyState === "live");
-
-      const stream = isLive
-        ? existing
-        : await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: { ideal: "environment" },
-              width: { ideal: 1280 },
-              height: { ideal: 1920 },
-            },
-            audio: false,
-          });
-
-      streamRef.current = stream;
-      if (videoRef.current) {
-        if (videoRef.current.srcObject !== stream) {
-          videoRef.current.srcObject = stream;
-        }
-        await videoRef.current.play().catch(() => {});
-      }
-      setCameraError(null);
-      setCameraReady(true);
+      await track.applyConstraints({
+        advanced: [{ zoom: nextZoom } as MediaTrackConstraintSet],
+      });
+      setZoomValue(nextZoom);
     } catch {
-      setCameraError(
-        "Could not open rear camera. Use 'Photo / Upload' below (works on all iOS & Android phones)."
-      );
+      // Some lenses reject fractional zoom steps
     }
   }, []);
 
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()?.[0];
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
+  const triggerRefocus = async () => {
+    const track = streamRef.current?.getVideoTracks()?.[0];
+    if (!track) return;
+    setFocusPulse(true);
+    setTimeout(() => setFocusPulse(false), 600);
+    try {
+      const caps = (track.getCapabilities?.() ?? {}) as ExtendedTrackCapabilities;
+      if (caps.focusMode?.includes("single-shot")) {
+        await track.applyConstraints({
+          advanced: [{ focusMode: "single-shot" } as MediaTrackConstraintSet],
+        });
+      }
+      if (caps.focusMode?.includes("continuous")) {
+        setTimeout(() => {
+          track
+            .applyConstraints({
+              advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+            })
+            .catch(() => {});
+        }, 350);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  /**
+   * Opens the rear camera using NATIVE LANDSCAPE high-res constraints (2560x1440 / 1920x1080)
+   * so Android Camera2 (e.g. Xiaomi 14) doesn't fall back to a blurry 640x480 portrait stream.
+   * Applies continuous autofocus + slight default zoom (~1.8x in single-card mode) so large
+   * phone sensors stay comfortably inside their sharp minimum focus distance!
+   */
+  const startCamera = useCallback(
+    async (explicitDeviceId?: string, modeForZoom: "single" | "binder" = "single") => {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setCameraError(
+          "Live camera unavailable (requires HTTPS or camera permission). Use Photo / Upload below."
+        );
+        return;
+      }
+
+      try {
+        // Stop old stream when explicitly switching lenses
+        if (explicitDeviceId && streamRef.current) {
+          streamRef.current.getTracks().forEach((t) => t.stop());
+          streamRef.current = null;
+        }
+
+        const existing = streamRef.current;
+        const isLive =
+          existing &&
+          existing.getVideoTracks().some((t) => t.readyState === "live");
+
+        let stream: MediaStream | null = isLive ? existing : null;
+
+        if (!stream) {
+          const savedId =
+            explicitDeviceId ||
+            (typeof window !== "undefined"
+              ? window.localStorage.getItem(LENS_STORAGE_KEY) || ""
+              : "");
+
+          // Try native high-res landscape constraints first (critical for Android Chrome sharpness!)
+          const constraintAttempts: MediaStreamConstraints[] = [
+            {
+              video: {
+                ...(savedId
+                  ? { deviceId: { exact: savedId } }
+                  : { facingMode: { ideal: "environment" } }),
+                width: { ideal: 2560, min: 1280 },
+                height: { ideal: 1440, min: 720 },
+                frameRate: { ideal: 30 },
+              },
+              audio: false,
+            },
+            {
+              video: {
+                ...(savedId
+                  ? { deviceId: { exact: savedId } }
+                  : { facingMode: { ideal: "environment" } }),
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+              },
+              audio: false,
+            },
+            {
+              video: { facingMode: { ideal: "environment" } },
+              audio: false,
+            },
+          ];
+
+          for (const constraints of constraintAttempts) {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia(constraints);
+              if (stream) break;
+            } catch {
+              // Fall back to next tier
+            }
+          }
+        }
+
+        if (!stream) {
+          throw new Error("Unable to open rear camera");
+        }
+
+        streamRef.current = stream;
+        const track = stream.getVideoTracks()[0];
+
+        // Configure continuous autofocus, continuous exposure, torch & smart zoom
+        if (track) {
+          const settings = track.getSettings?.();
+          if (settings?.width && settings?.height) {
+            setCameraRes(`${settings.width}×${settings.height}`);
+          }
+          if (settings?.deviceId) {
+            setActiveDeviceId(settings.deviceId);
+          }
+
+          const caps = (track.getCapabilities?.() ??
+            {}) as ExtendedTrackCapabilities;
+          const adv: MediaTrackConstraintSet[] = [];
+          if (caps.focusMode?.includes("continuous")) {
+            adv.push({ focusMode: "continuous" } as MediaTrackConstraintSet);
+          }
+          if (caps.exposureMode?.includes("continuous")) {
+            adv.push({ exposureMode: "continuous" } as MediaTrackConstraintSet);
+          }
+          setTorchSupported(Boolean(caps.torch));
+          setTorchOn(false);
+
+          if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+            const maxZoom = Math.min(4, caps.zoom.max);
+            const range = {
+              min: caps.zoom.min,
+              max: maxZoom,
+              step: caps.zoom.step || 0.1,
+            };
+            setZoomRange(range);
+            // Default to ~1.8x zoom in Single Card mode so large flagship sensors focus sharply from ~25cm!
+            const idealZoom =
+              modeForZoom === "single"
+                ? Math.min(maxZoom, Math.max(range.min, 1.8))
+                : range.min;
+            adv.push({ zoom: idealZoom } as MediaTrackConstraintSet);
+            setZoomValue(Math.round(idealZoom * 10) / 10);
+          } else {
+            setZoomRange(null);
+            setZoomValue(1);
+          }
+
+          if (adv.length > 0) {
+            await track.applyConstraints({ advanced: adv }).catch(() => {});
+          }
+        }
+
+        // Enumerate rear cameras so multi-lens phones (Xiaomi 14, Pixel, Samsung) can switch lenses
+        if (navigator.mediaDevices?.enumerateDevices) {
+          const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+          const cams = all.filter((d) => d.kind === "videoinput");
+          const rear = cams.filter(
+            (d) => !/front|user|selfie/i.test(d.label || "")
+          );
+          setRearDevices(rear.length > 0 ? rear : cams);
+        }
+
+        if (videoRef.current) {
+          if (videoRef.current.srcObject !== stream) {
+            videoRef.current.srcObject = stream;
+          }
+          await videoRef.current.play().catch(() => {});
+        }
+        setCameraError(null);
+        setCameraReady(true);
+      } catch {
+        setCameraError(
+          "Could not open rear camera. Use 'Photo / Upload' below (uses your phone's full-resolution native camera app)."
+        );
+      }
+    },
+    []
+  );
+
   useEffect(() => {
-    startCamera();
+    startCamera(undefined, "single");
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
   }, [startCamera]);
+
+  const cycleRearLens = async () => {
+    if (rearDevices.length < 2) return;
+    const currIdx = rearDevices.findIndex((d) => d.deviceId === activeDeviceId);
+    const next = rearDevices[(currIdx + 1) % rearDevices.length];
+    if (!next?.deviceId) return;
+    try {
+      window.localStorage.setItem(LENS_STORAGE_KEY, next.deviceId);
+    } catch {
+      // ignore storage errors
+    }
+    await startCamera(next.deviceId, scanMode);
+  };
 
   const resetForNextScan = useCallback(() => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -282,108 +512,147 @@ export default function ScannerPage() {
         videoRef.current.srcObject = streamRef.current;
       }
       videoRef.current.play().catch(() => {
-        startCamera();
+        startCamera(undefined, scanMode);
       });
     }
-  }, [previewUrl, startCamera]);
+  }, [previewUrl, startCamera, scanMode]);
 
   /**
-   * Captures the exact region inside the alignment guide (single card or full binder grid),
-   * accurately accounting for CSS `object-cover` scaling on phone cameras.
+   * Maps the on-screen dashed guide rectangle onto a source image/video of dimensions (srcW, srcH),
+   * accounting for CSS `object-cover` scaling.
    */
-  const captureLiveVideoCrop = useCallback(
-    (targetW: number, targetH: number): Promise<Blob | null> => {
-      return new Promise((resolve) => {
-        const video = videoRef.current;
-        if (!video || !video.videoWidth || !video.videoHeight)
-          return resolve(null);
+  const computeGuideCropRect = useCallback(
+    (srcW: number, srcH: number) => {
+      const video = videoRef.current;
+      const vRect = video?.getBoundingClientRect();
+      const gRect = guideRef.current?.getBoundingClientRect();
+      if (!vRect || !gRect || vRect.width <= 0 || vRect.height <= 0) {
+        return { sx: 0, sy: 0, sw: srcW, sh: srcH };
+      }
+      const scale = Math.max(vRect.width / srcW, vRect.height / srcH);
+      const renderedW = srcW * scale;
+      const renderedH = srcH * scale;
+      const offsetX = (renderedW - vRect.width) / 2;
+      const offsetY = (renderedH - vRect.height) / 2;
 
-        const canvas = document.createElement("canvas");
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return resolve(null);
-
-        const vRect = video.getBoundingClientRect();
-        const gRect = guideRef.current?.getBoundingClientRect();
-
-        if (vRect.width > 0 && vRect.height > 0 && gRect) {
-          const vw = video.videoWidth;
-          const vh = video.videoHeight;
-          const scale = Math.max(vRect.width / vw, vRect.height / vh);
-          const renderedW = vw * scale;
-          const renderedH = vh * scale;
-          const offsetX = (renderedW - vRect.width) / 2;
-          const offsetY = (renderedH - vRect.height) / 2;
-
-          const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
-          const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
-          const sw = Math.min(vw - sx, gRect.width / scale);
-          const sh = Math.min(vh - sy, gRect.height / scale);
-
-          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
-        } else {
-          ctx.drawImage(
-            video,
-            0,
-            0,
-            video.videoWidth,
-            video.videoHeight,
-            0,
-            0,
-            targetW,
-            targetH
-          );
-        }
-
-        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
-      });
+      const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
+      const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
+      const sw = Math.min(srcW - sx, gRect.width / scale);
+      const sh = Math.min(srcH - sy, gRect.height / scale);
+      return { sx, sy, sw, sh };
     },
     []
   );
 
-  const sampleGuideGrayscale = useCallback((): Uint8Array | null => {
+  /**
+   * Captures the exact guide region. When `preferStillPhoto` is true (manual Scan Card & Binder Page),
+   * uses Android Chrome's hardware `ImageCapture.takePhoto()` (12MP autofocus still pipeline!)
+   * for drastically sharper cards & binder pockets, falling back cleanly to `<video>` canvas on iOS.
+   */
+  const captureLiveVideoCrop = useCallback(
+    async (
+      targetW: number,
+      targetH: number,
+      preferStillPhoto = false
+    ): Promise<Blob | null> => {
+      const video = videoRef.current;
+      const track = streamRef.current?.getVideoTracks()?.[0];
+
+      // 1) Try hardware full-resolution still capture via ImageCapture API (Android Chrome / Xiaomi 14!)
+      if (
+        preferStillPhoto &&
+        track &&
+        typeof window !== "undefined" &&
+        "ImageCapture" in window
+      ) {
+        try {
+          const IC = (
+            window as unknown as {
+              ImageCapture: new (t: MediaStreamTrack) => {
+                takePhoto: () => Promise<Blob>;
+              };
+            }
+          ).ImageCapture;
+          const ic = new IC(track);
+          const photoBlob = await ic.takePhoto();
+          const bitmap = await createImageBitmap(photoBlob);
+          const { sx, sy, sw, sh } = computeGuideCropRect(
+            bitmap.width,
+            bitmap.height
+          );
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, targetW, targetH);
+            bitmap.close?.();
+            const cropped = await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob((b) => resolve(b), "image/jpeg", 0.92)
+            );
+            if (cropped) return cropped;
+          }
+          bitmap.close?.();
+        } catch {
+          // Fall back cleanly to live video canvas capture
+        }
+      }
+
+      // 2) Live <video> canvas crop (used by continuous Auto-Scan & iOS Safari fallback)
+      if (!video || !video.videoWidth || !video.videoHeight) return null;
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+
+      const { sx, sy, sw, sh } = computeGuideCropRect(
+        video.videoWidth,
+        video.videoHeight
+      );
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+      return new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.9)
+      );
+    },
+    [computeGuideCropRect]
+  );
+
+  const sampleGuideGrayscale = useCallback((): {
+    gray: Uint8Array;
+    w: number;
+    h: number;
+  } | null => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return null;
 
+    const w = 64;
+    const h = 88;
     if (!sampleCanvasRef.current) {
       const c = document.createElement("canvas");
-      c.width = 32;
-      c.height = 44;
+      c.width = w;
+      c.height = h;
       sampleCanvasRef.current = c;
     }
     const canvas = sampleCanvasRef.current;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
 
-    const vRect = video.getBoundingClientRect();
-    const gRect = guideRef.current?.getBoundingClientRect();
-    if (vRect.width > 0 && vRect.height > 0 && gRect) {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      const scale = Math.max(vRect.width / vw, vRect.height / vh);
-      const renderedW = vw * scale;
-      const renderedH = vh * scale;
-      const offsetX = (renderedW - vRect.width) / 2;
-      const offsetY = (renderedH - vRect.height) / 2;
-      const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
-      const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
-      const sw = Math.min(vw - sx, gRect.width / scale);
-      const sh = Math.min(vh - sy, gRect.height / scale);
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 32, 44);
-    } else {
-      ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, 32, 44);
-    }
+    const { sx, sy, sw, sh } = computeGuideCropRect(
+      video.videoWidth,
+      video.videoHeight
+    );
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
 
-    const imgData = ctx.getImageData(0, 0, 32, 44).data;
-    const gray = new Uint8Array(32 * 44);
+    const imgData = ctx.getImageData(0, 0, w, h).data;
+    const gray = new Uint8Array(w * h);
     for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
       gray[p] = Math.round(
         0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2]
       );
     }
-    return gray;
-  }, []);
+    return { gray, w, h };
+  }, [computeGuideCropRect]);
 
   const addCandidateToCollection = useCallback(
     async (
@@ -446,7 +715,7 @@ export default function ScannerPage() {
     setUndoToast(null);
   };
 
-  // Continuous Barcode-Style Live Auto-Scan Loop (Single Card mode only)
+  // Continuous Barcode-Style Live Auto-Scan Loop (with Blur / Focus Gate!)
   useEffect(() => {
     if (
       scanMode !== "single" ||
@@ -461,31 +730,40 @@ export default function ScannerPage() {
     setAutoStatus("aiming");
     const timer = setInterval(async () => {
       if (autoScanBusyRef.current) return;
-      // Pause scanning while user is confirming a matched card in the overlay HUD
       if (liveOverlay) return;
 
-      const sample = sampleGuideGrayscale();
-      if (!sample) return;
+      const sampled = sampleGuideGrayscale();
+      if (!sampled) return;
+      const { gray, w, h } = sampled;
 
-      // Ignore empty flat desk / black background
-      if (frameStdDev(sample) < 16) {
+      // Ignore empty flat desk / dark background
+      if (frameStdDev(gray) < 18) {
         steadyTicksRef.current = 0;
-        prevSampleRef.current = sample;
+        prevSampleRef.current = gray;
         setAutoStatus("aiming");
         return;
       }
 
-      // If this is still the same card sitting motionless in frame, wait until user swaps it
+      // Blur gate: don't scan out-of-focus close-ups!
+      const sharp = frameSharpness(gray, w, h);
+      if (sharp < 13) {
+        steadyTicksRef.current = 0;
+        prevSampleRef.current = gray;
+        setAutoStatus("blurry");
+        return;
+      }
+
+      // If this is still the same card sitting motionless in frame, wait until swapped
       if (
         lastScannedSampleRef.current &&
-        frameMad(sample, lastScannedSampleRef.current) < 13
+        frameMad(gray, lastScannedSampleRef.current) < 13
       ) {
-        prevSampleRef.current = sample;
+        prevSampleRef.current = gray;
         return;
       }
 
       if (prevSampleRef.current) {
-        const diff = frameMad(sample, prevSampleRef.current);
+        const diff = frameMad(gray, prevSampleRef.current);
         if (diff < 8.5) {
           steadyTicksRef.current += 1;
           setAutoStatus("steady");
@@ -494,18 +772,19 @@ export default function ScannerPage() {
           setAutoStatus("aiming");
         }
       }
-      prevSampleRef.current = sample;
+      prevSampleRef.current = gray;
 
-      // Held steady for ~0.6s (2 consecutive ticks) -> auto-capture & match locally!
+      // Held steady & sharp for ~0.6s -> auto-capture & match locally!
       if (steadyTicksRef.current >= 2) {
         steadyTicksRef.current = 0;
         autoScanBusyRef.current = true;
         setAutoStatus("scanning");
 
         try {
-          const blob = await captureLiveVideoCrop(630, 880);
+          // Use high-res crop (756x1056) for sharp OCR & visual fingerprinting
+          const blob = await captureLiveVideoCrop(756, 1056, false);
           if (!blob) return;
-          lastScannedSampleRef.current = sample;
+          lastScannedSampleRef.current = gray;
 
           const form = new FormData();
           form.append("image", blob, "live-scan.jpg");
@@ -522,8 +801,9 @@ export default function ScannerPage() {
           const data: ScanResponse = await res.json();
           const top = data.candidates?.[0];
 
-          if (top && top.confidence >= 55) {
-            if (turboAutoAdd && top.confidence >= 85) {
+          // Strict threshold (>= 68% with chance-adjusted scoring) eliminates false positives
+          if (top && top.confidence >= 68) {
+            if (turboAutoAdd && top.confidence >= 90) {
               setAutoStatus("matched");
               await addCandidateToCollection(top, {
                 qty: 1,
@@ -537,7 +817,6 @@ export default function ScannerPage() {
               setLiveOverlay({ result: data, blob, candidateIdx: 0 });
             }
           } else {
-            // Allow retry on same card if user shifts lighting slightly
             setAutoStatus("aiming");
           }
         } finally {
@@ -577,7 +856,7 @@ export default function ScannerPage() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return resolve(null);
       ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.9);
     });
   };
 
@@ -617,7 +896,8 @@ export default function ScannerPage() {
       resetForNextScan();
       return;
     }
-    const blob = await captureLiveVideoCrop(630, 880);
+    // Use hardware ImageCapture.takePhoto() for maximum sharpness on Android/Xiaomi!
+    const blob = await captureLiveVideoCrop(840, 1172, true);
     if (!blob) return;
     setLastBlob(blob);
     setPreviewUrl(URL.createObjectURL(blob));
@@ -632,7 +912,7 @@ export default function ScannerPage() {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const blob = await compressUploadedImage(img, 1200);
+      const blob = await compressUploadedImage(img, 1400);
       URL.revokeObjectURL(url);
       if (!blob) return;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -675,7 +955,12 @@ export default function ScannerPage() {
       });
       setBinderSlots(
         (data.slots ?? []).map(
-          (s: Omit<BinderSlot, "included" | "selectedCandidateIdx" | "quantity" | "variant">) => ({
+          (
+            s: Omit<
+              BinderSlot,
+              "included" | "selectedCandidateIdx" | "quantity" | "variant"
+            >
+          ) => ({
             ...s,
             included: !s.isEmpty && s.candidates.length > 0,
             selectedCandidateIdx: 0,
@@ -691,9 +976,10 @@ export default function ScannerPage() {
 
   const handleBinderCapture = async () => {
     const meta = LAYOUT_META[binderLayout];
-    const targetW = meta.cols * 360;
-    const targetH = meta.rows * 500;
-    const blob = await captureLiveVideoCrop(targetW, targetH);
+    // High-resolution hardware still capture (1500x2100 for 3x3 => 500x700px per pocket!)
+    const targetW = meta.cols * 500;
+    const targetH = meta.rows * 700;
+    const blob = await captureLiveVideoCrop(targetW, targetH, true);
     if (!blob) return;
     await submitBinderScan(blob);
   };
@@ -704,7 +990,7 @@ export default function ScannerPage() {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const blob = await compressUploadedImage(img, 1800);
+      const blob = await compressUploadedImage(img, 2200);
       URL.revokeObjectURL(url);
       if (!blob) return;
       await submitBinderScan(blob);
@@ -831,7 +1117,7 @@ export default function ScannerPage() {
             <span>Card Scanner</span>
           </h1>
           <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-            Offline-first visual fingerprints + OCR (0 AI credits). Use Live Auto-Scan for barcode-style scanning or toggle Binder Page mode.
+            Tip: Use <strong>1.8×–2.5× Zoom</strong> &amp; hold ~25cm back so flagship phone lenses stay tack-sharp (or tap the viewfinder to refocus).
           </p>
         </div>
 
@@ -847,6 +1133,9 @@ export default function ScannerPage() {
               setScanMode("single");
               setBinderSlots([]);
               setBinderSummary(null);
+              if (zoomRange) {
+                applyCameraZoom(Math.min(zoomRange.max, Math.max(zoomRange.min, 1.8)));
+              }
             }}
             className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
             style={{
@@ -866,6 +1155,9 @@ export default function ScannerPage() {
               setAutoScanEnabled(false);
               setLiveOverlay(null);
               resetForNextScan();
+              if (zoomRange) {
+                applyCameraZoom(zoomRange.min);
+              }
             }}
             className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
             style={{
@@ -890,7 +1182,10 @@ export default function ScannerPage() {
             borderColor: "var(--success)",
           }}
         >
-          <span className="font-semibold truncate" style={{ color: "var(--success)" }}>
+          <span
+            className="font-semibold truncate"
+            style={{ color: "var(--success)" }}
+          >
             Added: {undoToast.label}
           </span>
           <button
@@ -937,40 +1232,50 @@ export default function ScannerPage() {
                 onChange={(e) => setTurboAutoAdd(e.target.checked)}
                 className="w-3.5 h-3.5 accent-current"
               />
-              <span>Hands-Free Auto-Add (≥85%)</span>
+              <span>Hands-Free Auto-Add (≥90%)</span>
             </label>
           )}
         </div>
       ) : (
-        <div className="card-surface p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold">Binder Sheet Layout:</span>
-          <div className="flex flex-wrap gap-1.5">
-            {(["3x3", "2x2", "3x4"] as BinderLayoutId[]).map((lid) => (
-              <button
-                key={lid}
-                type="button"
-                onClick={() => setBinderLayout(lid)}
-                className="px-2.5 py-1 rounded-lg border font-semibold"
-                style={
-                  binderLayout === lid
-                    ? {
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                        borderColor: "var(--accent)",
-                      }
-                    : { backgroundColor: "var(--surface-2)" }
-                }
-              >
-                {LAYOUT_META[lid].label}
-              </button>
-            ))}
+        <div className="card-surface p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">Binder Sheet Layout:</span>
+            <div className="flex flex-wrap gap-1.5">
+              {(["3x3", "2x2", "3x4"] as BinderLayoutId[]).map((lid) => (
+                <button
+                  key={lid}
+                  type="button"
+                  onClick={() => setBinderLayout(lid)}
+                  className="px-2.5 py-1 rounded-lg border font-semibold"
+                  style={
+                    binderLayout === lid
+                      ? {
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                          borderColor: "var(--accent)",
+                        }
+                      : { backgroundColor: "var(--surface-2)" }
+                  }
+                >
+                  {LAYOUT_META[lid].label}
+                </button>
+              ))}
+            </div>
           </div>
+          <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            For sharpest 9-pocket results, align the 9 pockets tightly inside the numbered boxes or tap <strong>Upload Binder Photo</strong> to snap with your phone&apos;s native full-MP camera app.
+          </p>
         </div>
       )}
 
-      {/* Camera Viewfinder — <video> stays permanently mounted so rescanning NEVER goes black */}
+      {/* Camera Viewfinder — Tap anywhere on video to trigger hardware autofocus */}
       <div className="card-surface overflow-hidden">
-        <div className="relative aspect-[3/4] max-h-[62dvh] w-full bg-black flex items-center justify-center overflow-hidden">
+        <div
+          className="relative aspect-[3/4] max-h-[62dvh] w-full bg-black flex items-center justify-center overflow-hidden"
+          onClick={() => {
+            if (!previewUrl && !liveOverlay) triggerRefocus();
+          }}
+        >
           <video
             ref={videoRef}
             playsInline
@@ -979,34 +1284,118 @@ export default function ScannerPage() {
             className="w-full h-full object-cover"
           />
 
+          {/* Top Camera HUD Bar: Live Resolution, Status Pill, Torch & Lens Switcher */}
+          {!previewUrl && (
+            <div
+              className="absolute top-2.5 inset-x-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-1.5">
+                {cameraRes && (
+                  <span className="text-[10px] font-mono font-bold bg-black/70 text-white/90 px-2 py-1 rounded-full">
+                    {cameraRes}
+                    {zoomRange ? ` · ${zoomValue.toFixed(1)}×` : ""}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 pointer-events-auto">
+                <button
+                  type="button"
+                  onClick={triggerRefocus}
+                  className="p-2 rounded-full bg-black/70 text-white hover:bg-black/85"
+                  title="Tap to Refocus"
+                  aria-label="Refocus camera"
+                >
+                  <Focus className="w-4 h-4" />
+                </button>
+                {torchSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleTorch}
+                    className="p-2 rounded-full text-white"
+                    style={{
+                      backgroundColor: torchOn
+                        ? "#eab308"
+                        : "rgba(0,0,0,0.7)",
+                      color: torchOn ? "#1c1917" : "#ffffff",
+                    }}
+                    title={torchOn ? "Turn Flash Off" : "Turn Flash On"}
+                    aria-label="Toggle flashlight"
+                  >
+                    <Flashlight className="w-4 h-4" />
+                  </button>
+                )}
+                {rearDevices.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={cycleRearLens}
+                    className="px-2.5 py-1.5 rounded-full bg-black/70 text-white text-[10px] font-bold inline-flex items-center gap-1 hover:bg-black/85"
+                    title="Switch Rear Camera Lens (if blurry on ultrawide/macro)"
+                  >
+                    <SwitchCamera className="w-3.5 h-3.5" />
+                    <span>Lens</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Status Pill Positioned ABOVE the Card Frame (never blocks card title!) */}
+          {!previewUrl && scanMode === "single" && !liveOverlay && (
+            <div className="pointer-events-none absolute top-11 inset-x-0 flex justify-center z-10">
+              <span
+                className="text-[11px] font-bold px-3 py-1 rounded-full shadow"
+                style={{
+                  backgroundColor:
+                    autoStatus === "blurry"
+                      ? "rgba(239,68,68,0.9)"
+                      : autoStatus === "matched"
+                        ? "rgba(16,185,129,0.92)"
+                        : "rgba(0,0,0,0.78)",
+                  color: "#ffffff",
+                }}
+              >
+                {autoScanEnabled
+                  ? autoStatus === "blurry"
+                    ? "Blurry — move back slightly or increase Zoom"
+                    : autoStatus === "scanning"
+                      ? "Matching card..."
+                      : autoStatus === "steady"
+                        ? "Sharp & steady..."
+                        : autoStatus === "matched"
+                          ? "Matched!"
+                          : "Auto-Scan ON · Hold card inside frame"
+                  : "Align card inside frame · Tap screen to focus"}
+              </span>
+            </div>
+          )}
+
+          {/* Focus Tap Pulse Reticle */}
+          {focusPulse && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+              <div className="w-20 h-20 rounded-2xl border-2 border-yellow-400 animate-ping opacity-80" />
+            </div>
+          )}
+
           {/* Single-Card Alignment Guide OR Binder Page Grid Guide */}
           {!previewUrl && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center pt-10 pb-4 px-4">
               {scanMode === "single" ? (
                 <div
                   ref={guideRef}
-                  className="aspect-[63/88] h-[84%] max-w-[84%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-start justify-center pt-3 transition-colors"
+                  className="aspect-[63/88] h-[84%] max-w-[82%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] transition-colors"
                   style={{
                     borderColor:
                       autoStatus === "matched"
                         ? "var(--success)"
-                        : autoStatus === "steady" || autoStatus === "scanning"
-                          ? "#facc15"
-                          : "var(--accent)",
+                        : autoStatus === "blurry"
+                          ? "var(--danger)"
+                          : autoStatus === "steady" || autoStatus === "scanning"
+                            ? "#facc15"
+                            : "var(--accent)",
                   }}
-                >
-                  <span className="text-[11px] font-semibold bg-black/75 text-white px-2.5 py-1 rounded-full">
-                    {autoScanEnabled
-                      ? autoStatus === "scanning"
-                        ? "Matching card..."
-                        : autoStatus === "steady"
-                          ? "Hold steady..."
-                          : autoStatus === "matched"
-                            ? "Matched!"
-                            : "Auto-Scan ON · Hold card in frame"
-                      : "Fill this frame with the card"}
-                  </span>
-                </div>
+                />
               ) : (
                 <div
                   ref={guideRef}
@@ -1046,14 +1435,16 @@ export default function ScannerPage() {
             </div>
           )}
 
-          {/* LIVE AUTO-SCAN FLOATING OVERLAY HUD (camera stays live behind it!) */}
+          {/* LIVE AUTO-SCAN FLOATING OVERLAY HUD */}
           {scanMode === "single" && liveOverlay && overlayCandidate && (
             <div
               className="absolute inset-x-2.5 bottom-2.5 z-20 rounded-2xl border p-3 shadow-2xl space-y-2.5 backdrop-blur-md"
               style={{
-                backgroundColor: "color-mix(in srgb, var(--surface) 94%, transparent)",
+                backgroundColor:
+                  "color-mix(in srgb, var(--surface) 94%, transparent)",
                 borderColor: "var(--success)",
               }}
+              onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-2.5">
                 <img
@@ -1070,7 +1461,8 @@ export default function ScannerPage() {
                         color: "var(--success)",
                       }}
                     >
-                      {overlayCandidate.confidence}% · {overlayCandidate.matchReason}
+                      {overlayCandidate.confidence}% ·{" "}
+                      {overlayCandidate.matchReason}
                     </span>
                     <button
                       type="button"
@@ -1097,7 +1489,6 @@ export default function ScannerPage() {
                 </div>
               </div>
 
-              {/* Quick Variant + Qty Stepper right in overlay */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex gap-1">
                   {(["normal", "reverse", "holo"] as const).map((v) => (
@@ -1154,7 +1545,9 @@ export default function ScannerPage() {
                 <button
                   type="button"
                   onClick={() =>
-                    addCandidateToCollection(overlayCandidate, { keepLive: true })
+                    addCandidateToCollection(overlayCandidate, {
+                      keepLive: true,
+                    })
                   }
                   className="btn-primary flex-1 text-xs py-2 inline-flex items-center justify-center gap-1.5"
                 >
@@ -1203,6 +1596,52 @@ export default function ScannerPage() {
           )}
         </div>
 
+        {/* Hardware Zoom Slider (massive focus upgrade for Xiaomi 14 / flagship cameras!) */}
+        {zoomRange && !previewUrl && (
+          <div
+            className="px-4 py-2.5 border-t flex items-center gap-3 text-xs"
+            style={{ backgroundColor: "var(--surface-2)" }}
+          >
+            <ZoomIn className="w-4 h-4 opacity-75 shrink-0" />
+            <span className="font-semibold shrink-0 w-14">
+              {zoomValue.toFixed(1)}× Zoom
+            </span>
+            <input
+              type="range"
+              min={zoomRange.min}
+              max={zoomRange.max}
+              step={zoomRange.step || 0.1}
+              value={zoomValue}
+              onChange={(e) => applyCameraZoom(Number(e.target.value))}
+              className="flex-1 accent-current"
+              aria-label="Camera Zoom"
+            />
+            <div className="flex gap-1 shrink-0">
+              {[1, 2, 3]
+                .filter((z) => z >= zoomRange.min && z <= zoomRange.max)
+                .map((z) => (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => applyCameraZoom(z)}
+                    className="px-2 py-0.5 rounded text-[10px] font-bold border"
+                    style={
+                      Math.abs(zoomValue - z) < 0.2
+                        ? {
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                            borderColor: "var(--accent)",
+                          }
+                        : { backgroundColor: "var(--surface)" }
+                    }
+                  >
+                    {z}×
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
         {/* Camera Action Buttons */}
         <div className="p-4 space-y-3">
           {cameraError && (
@@ -1229,13 +1668,13 @@ export default function ScannerPage() {
                   className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
                 >
                   <Camera className="w-4 h-4" />
-                  <span>{scanning ? "Matching..." : "Scan Card"}</span>
+                  <span>{scanning ? "Matching..." : "Scan Card (HD)"}</span>
                 </button>
               )}
 
               <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
                 <Upload className="w-4 h-4" />
-                <span>Photo / Upload</span>
+                <span>Native Camera / Upload</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -1256,13 +1695,13 @@ export default function ScannerPage() {
                 <span>
                   {binderScanning
                     ? "Slicing & Matching..."
-                    : `Capture ${activeLayoutMeta.label.split(" ")[0]}`}
+                    : `Capture ${activeLayoutMeta.label.split(" ")[0]} (HD)`}
                 </span>
               </button>
 
               <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
                 <Upload className="w-4 h-4" />
-                <span>Upload Binder Photo</span>
+                <span>Native Camera / Upload</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -1356,7 +1795,9 @@ export default function ScannerPage() {
                       alt={`Pocket ${slot.slotIndex + 1}`}
                       className="w-10 aspect-[245/342] rounded object-cover"
                     />
-                    <span>Pocket #{slot.slotIndex + 1} — Empty sleeve skipped</span>
+                    <span>
+                      Pocket #{slot.slotIndex + 1} — Empty sleeve skipped
+                    </span>
                   </div>
                 );
               }
@@ -1391,18 +1832,18 @@ export default function ScannerPage() {
                     <img
                       src={slot.previewDataUrl}
                       alt={`Pocket ${slot.slotIndex + 1}`}
-                      className="w-11 aspect-[245/342] rounded object-cover shrink-0 border"
+                      className="w-12 aspect-[245/342] rounded object-cover shrink-0 border"
                       title="Your binder pocket crop"
                     />
                     {activeCand ? (
                       <img
                         src={activeCand.thumbUrl}
                         alt={activeCand.name}
-                        className="w-11 aspect-[245/342] rounded object-cover shrink-0 shadow"
+                        className="w-12 aspect-[245/342] rounded object-cover shrink-0 shadow"
                         title="Matched UK card"
                       />
                     ) : (
-                      <div className="w-11 aspect-[245/342] rounded bg-black/30 flex items-center justify-center text-[10px] opacity-60 shrink-0">
+                      <div className="w-12 aspect-[245/342] rounded bg-black/30 flex items-center justify-center text-[10px] opacity-60 shrink-0">
                         ?
                       </div>
                     )}
@@ -1432,7 +1873,9 @@ export default function ScannerPage() {
                       <div className="text-[10px] opacity-70 truncate">
                         {activeCand
                           ? `${activeCand.setName} · #${activeCand.localId}`
-                          : "Glare? Tap AI Vision below"}
+                          : slot.ocrSummary.name
+                            ? `OCR saw: ${slot.ocrSummary.name}`
+                            : "Sleeve glare? Tap AI Rescue"}
                       </div>
                     </div>
                   </div>
@@ -1471,7 +1914,8 @@ export default function ScannerPage() {
                             s.slotIndex === slot.slotIndex
                               ? {
                                   ...s,
-                                  variant: e.target.value as BinderSlot["variant"],
+                                  variant: e.target
+                                    .value as BinderSlot["variant"],
                                 }
                               : s
                           )
@@ -1493,7 +1937,10 @@ export default function ScannerPage() {
                           setBinderSlots((prev) =>
                             prev.map((s) =>
                               s.slotIndex === slot.slotIndex
-                                ? { ...s, quantity: Math.max(1, s.quantity - 1) }
+                                ? {
+                                    ...s,
+                                    quantity: Math.max(1, s.quantity - 1),
+                                  }
                                 : s
                             )
                           )
@@ -1512,7 +1959,10 @@ export default function ScannerPage() {
                           setBinderSlots((prev) =>
                             prev.map((s) =>
                               s.slotIndex === slot.slotIndex
-                                ? { ...s, quantity: Math.min(99, s.quantity + 1) }
+                                ? {
+                                    ...s,
+                                    quantity: Math.min(99, s.quantity + 1),
+                                  }
                                 : s
                             )
                           )
@@ -1664,7 +2114,6 @@ export default function ScannerPage() {
             </p>
           )}
 
-          {/* Quick Variant & Grading Options before 1-Tap Confirm */}
           <div
             className="p-3 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs"
             style={{ backgroundColor: "var(--surface-2)" }}
@@ -1739,7 +2188,7 @@ export default function ScannerPage() {
                 No strong local match found
               </p>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Fill the dashed frame with the card or tap &ldquo;Try AI Vision&rdquo;.
+                Try 2× Zoom from ~25cm away so text is razor-sharp, tap the screen to refocus, or tap &ldquo;Try AI Vision&rdquo;.
               </p>
             </div>
           ) : (
@@ -1760,7 +2209,9 @@ export default function ScannerPage() {
                     className="w-12 aspect-[245/342] rounded object-cover shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-sm truncate">{cand.name}</div>
+                    <div className="font-bold text-sm truncate">
+                      {cand.name}
+                    </div>
                     <div
                       className="text-xs truncate"
                       style={{ color: "var(--text-muted)" }}
@@ -1793,7 +2244,6 @@ export default function ScannerPage() {
             </div>
           )}
 
-          {/* Always-Available Manual Search Pre-Filled with Local OCR */}
           <div className="pt-2 border-t flex items-center justify-between gap-2">
             <span className="text-xs" style={{ color: "var(--text-muted)" }}>
               Not the right printing?

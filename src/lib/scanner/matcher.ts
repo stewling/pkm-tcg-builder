@@ -1,4 +1,5 @@
 import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import sharp from "sharp";
 import { db } from "@/db";
 import { cardFingerprints, cards, cardSets } from "@/db/schema";
 import { toCardThumbUrl } from "@/lib/media-cache";
@@ -301,9 +302,17 @@ export async function matchSingleCardLocally(
     limit?: number;
   }
 ): Promise<LocalCardMatchOutput> {
-  const cropped = options?.skipAutoCrop
+  const rawCropped = options?.skipAutoCrop
     ? buffer
     : await autoCropCardBuffer(buffer);
+
+  // Lightly sharpen camera captures to improve OCR text & perceptual edge gradients
+  const cropped = await sharp(rawCropped)
+    .rotate()
+    .sharpen({ sigma: 1.0 })
+    .jpeg({ quality: 90 })
+    .toBuffer()
+    .catch(() => rawCropped);
 
   const [probeFingerprint, allFingerprints] = await Promise.all([
     computeVisualFingerprint(cropped),
@@ -319,7 +328,8 @@ export async function matchSingleCardLocally(
       artPhash: fp.artPhash,
       colorHistogram: fp.colorHistogram,
     });
-    if (sim >= 0.52) {
+    // With chance-adjusted scoring, >= 0.42 filters out random false positives cleanly
+    if (sim >= 0.42) {
       visualScores.set(fp.cardId, sim);
       if (sim > bestVisual) bestVisual = sim;
     }
@@ -335,8 +345,8 @@ export async function matchSingleCardLocally(
   };
   let ocrScores = new Map<string, number>();
 
-  // Skip OCR only in fastMode when visual fingerprint is already a lock (>= 0.82)
-  if (!options?.fastMode || bestVisual < 0.82) {
+  // Only skip OCR in fastMode when visual fingerprint is a near-exact lock (>= 0.84)
+  if (!options?.fastMode || bestVisual < 0.84) {
     localOcr = await runLocalCardOcr(cropped);
     ocrScores = await queryCandidatesFromTextHints({
       name: localOcr.guessedName,
@@ -359,14 +369,16 @@ export async function matchSingleCardLocally(
     let reason = "Local Visual Match";
 
     if (v > 0 && t > 0) {
-      combined = Math.min(1, v * 0.55 + t * 0.45 + 0.12);
+      combined = Math.min(0.99, v * 0.55 + t * 0.45 + 0.14);
       reason = "Local Visual + OCR Match";
     } else if (v > 0) {
       combined = v * 0.92;
       reason = "Local Visual Fingerprint";
-    } else {
-      combined = t * 0.85;
+    } else if (t >= 0.35) {
+      combined = t * 0.88;
       reason = "Local OCR Match";
+    } else {
+      continue;
     }
 
     combinedScores.set(cardId, { score: combined, reason });

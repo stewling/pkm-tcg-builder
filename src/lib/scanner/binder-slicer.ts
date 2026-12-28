@@ -107,14 +107,15 @@ export async function sliceBinderPage(
 
       const cropBuf = await sharp(rotated)
         .extract({ left, top, width, height })
-        .jpeg({ quality: 86 })
+        .sharpen({ sigma: 1.0 })
+        .jpeg({ quality: 92 })
         .toBuffer();
 
       const [isEmpty, previewBuf] = await Promise.all([
         isPocketLikelyEmpty(cropBuf),
         sharp(cropBuf)
-          .resize(128, 178, { fit: "cover" })
-          .jpeg({ quality: 72 })
+          .resize(320, 446, { fit: "cover" })
+          .jpeg({ quality: 84 })
           .toBuffer(),
       ]);
 

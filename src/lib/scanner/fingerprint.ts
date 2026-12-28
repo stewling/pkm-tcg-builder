@@ -197,35 +197,88 @@ export function hammingDistanceHex(a: string, b: string): number {
 }
 
 /**
- * Cosine similarity between two equal-length normalized color histograms (0..1).
+ * Computes L1 histogram intersection similarity (0..1) across the 24-bin RGB histogram
+ * (8 R + 8 G + 8 B). Much stricter against colour mismatches than cosine similarity.
  */
 export function histogramSimilarity(a: number[], b: number[]): number {
   if (!a.length || a.length !== b.length) return 0;
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
+  // Each channel sums to ~1.0 (total sum across 3 channels ~= 3.0)
+  let intersect = 0;
+  let totalA = 0;
+  let totalB = 0;
   for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
+    intersect += Math.min(a[i], b[i]);
+    totalA += a[i];
+    totalB += b[i];
   }
-  if (normA === 0 || normB === 0) return 0;
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  const denom = Math.max(0.0001, Math.max(totalA, totalB));
+  return Math.max(0, Math.min(1, intersect / denom));
 }
 
 /**
- * Combines full-card pHash, artwork-crop pHash, and color histogram into a 0..1 visual similarity score.
+ * Estimates normalized RGB chromaticity balance (R-G, G-B, B-R) from a 24-bin histogram
+ * so e.g. a Purple Psychic card cannot false-match a Green Grass card.
+ */
+function histogramColorBalancePenalty(a: number[], b: number[]): number {
+  if (a.length !== 24 || b.length !== 24) return 1;
+  const meanChannel = (h: number[], offset: number) => {
+    let sum = 0;
+    let wSum = 0;
+    for (let i = 0; i < 8; i++) {
+      sum += h[offset + i] * ((i + 0.5) / 8);
+      wSum += h[offset + i];
+    }
+    return wSum > 0 ? sum / wSum : 0.5;
+  };
+  const rA = meanChannel(a, 0);
+  const gA = meanChannel(a, 8);
+  const bA = meanChannel(a, 16);
+
+  const rB = meanChannel(b, 0);
+  const gB = meanChannel(b, 8);
+  const bB = meanChannel(b, 16);
+
+  // Compare chromatic differences (lighting-invariant hue shifts)
+  const drg = Math.abs((rA - gA) - (rB - gB));
+  const dgb = Math.abs((gA - bA) - (gB - bB));
+  const dbr = Math.abs((bA - rA) - (bB - rB));
+  const chromaDist = (drg + dgb + dbr) / 3;
+
+  // Same-type cards have chromaDist < 0.10; opposite-colour cards (e.g. Psychic vs Grass) have > 0.25
+  if (chromaDist <= 0.1) return 1;
+  return Math.max(0.35, 1 - (chromaDist - 0.1) * 2.2);
+}
+
+/**
+ * Combines chance-adjusted full-card pHash, chance-adjusted artwork pHash,
+ * and strict L1 RGB histogram + hue-balance penalty into a 0..1 similarity score.
+ *
+ * Random unrelated cards score ~0.05-0.20 instead of false-positiving at 0.55-0.65.
  */
 export function scoreVisualMatch(
   probe: VisualFingerprint,
   candidate: VisualFingerprint
 ): number {
-  const fullSim = 1 - hammingDistanceHex(probe.fullPhash, candidate.fullPhash) / 64;
-  const artSim = 1 - hammingDistanceHex(probe.artPhash, candidate.artPhash) / 64;
+  const rawFull = 1 - hammingDistanceHex(probe.fullPhash, candidate.fullPhash) / 64;
+  const rawArt = 1 - hammingDistanceHex(probe.artPhash, candidate.artPhash) / 64;
+
+  // Normalize above 0.50 random Hamming baseline so 32/64 random bits = 0.00
+  const adjFull = Math.max(0, (rawFull - 0.5) / 0.5);
+  const adjArt = Math.max(0, (rawArt - 0.5) / 0.5);
   const colorSim = histogramSimilarity(
     probe.colorHistogram,
     candidate.colorHistogram
   );
-  // Weight illustration hash highest since artwork distinguishes printings of the same Pokemon
-  return Math.max(0, Math.min(1, artSim * 0.5 + fullSim * 0.35 + colorSim * 0.15));
+  const huePenalty = histogramColorBalancePenalty(
+    probe.colorHistogram,
+    candidate.colorHistogram
+  );
+
+  // If neither perceptual hash beats random noise meaningfully, don't let color alone create a fake match
+  if (adjArt < 0.18 && adjFull < 0.18) {
+    return Math.max(0, Math.min(1, (adjArt * 0.5 + adjFull * 0.5) * colorSim * huePenalty));
+  }
+
+  const base = adjArt * 0.48 + adjFull * 0.34 + colorSim * 0.18;
+  return Math.max(0, Math.min(1, base * huePenalty));
 }
