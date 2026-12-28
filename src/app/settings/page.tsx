@@ -16,12 +16,16 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from "lucide-react";
 import { THEME_OPTIONS, type ThemeId } from "@/lib/themes";
 import { useTheme } from "@/components/ThemeProvider";
+import { AI_PROVIDER_CATALOG } from "@/lib/ai/providers";
 
 interface MeUser {
   id: string;
@@ -33,6 +37,7 @@ interface MeUser {
   enableTradeMatching: boolean;
   autoOfferSparesOverFour: boolean;
   defaultFormat: string;
+  aiProvider: string;
   hasCustomAiKey: boolean;
 }
 
@@ -44,8 +49,22 @@ interface InviteRow {
   expiresAt: string | null;
 }
 
+interface ServerAiLimits {
+  userDailyScanLimit: number;
+  userDailyDeckLimit: number;
+  userBurstScansPerMin: number;
+  userBurstDecksPerMin: number;
+  globalDailyScanLimit: number;
+  globalDailyDeckLimit: number;
+  globalMonthlyTokenBudget: number;
+}
+
 interface AdminUsageData {
   aiConfigured: boolean;
+  aiProviders?: string[];
+  limits?: ServerAiLimits;
+  defaultLimits?: ServerAiLimits;
+  hasLimitOverrides?: boolean;
   catalog?: {
     totalSets: number;
     totalCards: number;
@@ -81,6 +100,7 @@ export default function SettingsPage() {
   const [tradeMatch, setTradeMatch] = useState(false);
   const [autoSpares, setAutoSpares] = useState(false);
   const [defaultFormat, setDefaultFormat] = useState("unlimited");
+  const [aiProvider, setAiProvider] = useState("server");
   const [customAiKey, setCustomAiKey] = useState("");
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
@@ -112,12 +132,68 @@ export default function SettingsPage() {
   const [adminUsage, setAdminUsage] = useState<AdminUsageData | null>(null);
   const [syncTriggering, setSyncTriggering] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [editLimitsOpen, setEditLimitsOpen] = useState(false);
+  const [limitDraft, setLimitDraft] = useState<ServerAiLimits | null>(null);
+  const [savingLimits, setSavingLimits] = useState(false);
+  const [limitsMsg, setLimitsMsg] = useState<string | null>(null);
+  const [limitsError, setLimitsError] = useState<string | null>(null);
 
   const refreshAdminUsage = async () => {
     const r = await fetch("/api/admin/usage");
     if (r.ok) {
-      const d = await r.json();
+      const d: AdminUsageData = await r.json();
       setAdminUsage(d);
+      if (d.limits) {
+        setLimitDraft((prev) => prev ?? { ...d.limits! });
+      }
+    }
+  };
+
+  const saveAdminLimits = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!limitDraft) return;
+    setSavingLimits(true);
+    setLimitsMsg(null);
+    setLimitsError(null);
+    try {
+      const res = await fetch("/api/admin/usage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(limitDraft),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLimitsError(data.error ?? "Failed to update AI guardrails.");
+      } else {
+        setLimitsMsg("AI guardrails updated — active immediately.");
+        setLimitDraft(data.limits);
+        await refreshAdminUsage();
+      }
+    } finally {
+      setSavingLimits(false);
+    }
+  };
+
+  const resetAdminLimitsToDefaults = async () => {
+    setSavingLimits(true);
+    setLimitsMsg(null);
+    setLimitsError(null);
+    try {
+      const res = await fetch("/api/admin/usage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resetToDefaults: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLimitDraft(data.limits);
+        setLimitsMsg("Reverted to .env server defaults.");
+        await refreshAdminUsage();
+      } else {
+        setLimitsError(data.error ?? "Could not reset guardrails.");
+      }
+    } finally {
+      setSavingLimits(false);
     }
   };
 
@@ -157,6 +233,7 @@ export default function SettingsPage() {
         setTradeMatch(u.enableTradeMatching);
         setAutoSpares(u.autoOfferSparesOverFour);
         setDefaultFormat(u.defaultFormat);
+        setAiProvider(u.aiProvider || "server");
 
         if (u.role === "admin") {
           fetch("/api/admin/invites")
@@ -164,7 +241,12 @@ export default function SettingsPage() {
             .then((d) => d?.invites && setInvites(d.invites));
           fetch("/api/admin/usage")
             .then((r) => (r.ok ? r.json() : null))
-            .then((d) => d && setAdminUsage(d));
+            .then((d: AdminUsageData | null) => {
+              if (d) {
+                setAdminUsage(d);
+                if (d.limits) setLimitDraft({ ...d.limits });
+              }
+            });
         }
       })
       .catch(() => {});
@@ -177,6 +259,7 @@ export default function SettingsPage() {
       enableTradeMatching: tradeMatch,
       autoOfferSparesOverFour: autoSpares,
       defaultFormat,
+      aiProvider,
     };
     if (customAiKey.trim()) {
       payload.customAiKey = customAiKey.trim();
@@ -187,6 +270,11 @@ export default function SettingsPage() {
       body: JSON.stringify(payload),
     });
     if (res.ok) {
+      if (customAiKey.trim()) {
+        setUser((u) => (u ? { ...u, aiProvider, hasCustomAiKey: true } : u));
+      } else if (aiProvider === "server") {
+        setUser((u) => (u ? { ...u, aiProvider: "server", hasCustomAiKey: false } : u));
+      }
       setCustomAiKey("");
       setSaveMsg("Settings saved!");
     } else {
@@ -198,9 +286,12 @@ export default function SettingsPage() {
     await fetch("/api/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customAiKey: null }),
+      body: JSON.stringify({ aiProvider: "server", customAiKey: null }),
     });
-    setUser((u) => (u ? { ...u, hasCustomAiKey: false } : u));
+    setAiProvider("server");
+    setUser((u) =>
+      u ? { ...u, aiProvider: "server", hasCustomAiKey: false } : u
+    );
     setSaveMsg("Removed personal AI key — using server default.");
   };
 
@@ -588,24 +679,74 @@ export default function SettingsPage() {
           </select>
         </div>
 
-        <div className="pt-2 border-t space-y-2 max-w-md">
-          <label className="block text-xs font-semibold">
-            Optional Personal Gemini API Key{" "}
-            {user?.hasCustomAiKey && (
-              <span style={{ color: "var(--success)" }}>(Saved &amp; Encrypted)</span>
-            )}
-          </label>
-          <input
-            type="password"
-            value={customAiKey}
-            onChange={(e) => setCustomAiKey(e.target.value)}
-            placeholder={
-              user?.hasCustomAiKey
-                ? "Enter new key to replace saved key"
-                : "Leave blank to use server shared AI quota"
-            }
+        <div className="pt-3 border-t space-y-2.5 max-w-lg">
+          <div>
+            <label className="block text-xs font-semibold">
+              Optional Personal AI Provider (Card Scanner &amp; Deck Builder){" "}
+              {user?.hasCustomAiKey && (
+                <span style={{ color: "var(--success)" }}>
+                  (Saved &amp; Encrypted)
+                </span>
+              )}
+            </label>
+            <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+              Use your own free-tier or paid AI service (Gemini, Groq, OpenRouter, Ollama, OpenAI, or Claude) — encrypted at rest and never shared with other users.
+            </p>
+          </div>
+
+          <select
+            value={aiProvider}
+            onChange={(e) => setAiProvider(e.target.value)}
             className="input-field text-sm"
-          />
+            aria-label="Personal AI Provider"
+          >
+            <option value="server">Server Default (Shared Quota / Offline)</option>
+            {AI_PROVIDER_CATALOG.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} — {p.tier}
+              </option>
+            ))}
+          </select>
+
+          {aiProvider !== "server" && (() => {
+            const meta = AI_PROVIDER_CATALOG.find((p) => p.id === aiProvider);
+            return (
+              <div className="space-y-2">
+                <input
+                  type={meta?.isUrlInsteadOfKey ? "url" : "password"}
+                  value={customAiKey}
+                  onChange={(e) => setCustomAiKey(e.target.value)}
+                  placeholder={
+                    user?.hasCustomAiKey
+                      ? meta?.isUrlInsteadOfKey
+                        ? "Enter new Ollama URL to replace saved URL"
+                        : "Enter new key to replace saved key"
+                      : meta?.placeholder ?? "Paste your API key"
+                  }
+                  className="input-field text-sm"
+                />
+                {meta && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>{meta.summary}</span>
+                    <a
+                      href={meta.signupUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-semibold inline-flex items-center gap-1 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      <span>Get Key / Info</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {user?.hasCustomAiKey && (
             <button
               type="button"
@@ -613,7 +754,7 @@ export default function SettingsPage() {
               className="text-xs underline"
               style={{ color: "var(--danger)" }}
             >
-              Remove personal key
+              Remove saved personal key &amp; revert to server default
             </button>
           )}
         </div>
@@ -972,44 +1113,377 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* AI Credit Usage Monitor */}
+          {/* AI Credit Usage Monitor & Editable Guardrails */}
           {adminUsage && (
             <div className="space-y-3 pt-4 border-t">
-              <h3 className="text-sm font-bold">
-                AI Credit Guardrails &amp; Monthly Usage
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                <div
-                  className="p-3 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="opacity-70">AI API Status</div>
-                  <div className="font-bold text-sm mt-0.5">
-                    {adminUsage.aiConfigured
-                      ? "Configured (Gemini)"
-                      : "Offline / Local-Only Mode"}
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-bold">
+                    AI Credit Guardrails &amp; Monthly Usage
+                  </h3>
+                  {adminUsage.hasLimitOverrides && (
+                    <span
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Custom Admin Limits
+                    </span>
+                  )}
                 </div>
-                <div
-                  className="p-3 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="opacity-70">Monthly Tokens Used</div>
-                  <div className="font-bold text-sm mt-0.5">
-                    {adminUsage.monthly.totalTokens.toLocaleString()} /{" "}
-                    {adminUsage.monthly.budgetTokens.toLocaleString()}
-                  </div>
-                </div>
-                <div
-                  className="p-3 rounded-xl"
-                  style={{ backgroundColor: "var(--surface-2)" }}
-                >
-                  <div className="opacity-70">Monthly AI Calls</div>
-                  <div className="font-bold text-sm mt-0.5">
-                    {adminUsage.monthly.calls.toLocaleString()} calls
-                  </div>
-                </div>
+                {adminUsage.limits && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editLimitsOpen && adminUsage.limits) {
+                        setLimitDraft({ ...adminUsage.limits });
+                      }
+                      setLimitsMsg(null);
+                      setLimitsError(null);
+                      setEditLimitsOpen((v) => !v);
+                    }}
+                    className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3 py-1.5"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>
+                      {editLimitsOpen ? "Close Editor" : "Edit Guardrails"}
+                    </span>
+                  </button>
+                )}
               </div>
+
+              {(() => {
+                const used = adminUsage.monthly.totalTokens;
+                const budget = adminUsage.monthly.budgetTokens;
+                const pct =
+                  budget > 0 ? Math.min(100, Math.round((used / budget) * 100)) : 100;
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">AI API Status</div>
+                      <div className="font-bold text-sm mt-0.5">
+                        {adminUsage.aiConfigured
+                          ? adminUsage.aiProviders?.join(" → ") || "Configured"
+                          : "Offline / Local-Only Mode"}
+                      </div>
+                    </div>
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="flex items-center justify-between gap-2 opacity-70">
+                        <span>Monthly Tokens Used</span>
+                        <span className="font-bold">
+                          {budget === 0 ? "Paused" : `${pct}%`}
+                        </span>
+                      </div>
+                      <div className="font-bold text-sm mt-0.5">
+                        {used.toLocaleString()} / {budget.toLocaleString()}
+                      </div>
+                      <div
+                        className="mt-1.5 h-1.5 rounded-full overflow-hidden"
+                        style={{ backgroundColor: "var(--border)" }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${budget === 0 ? 100 : pct}%`,
+                            backgroundColor:
+                              budget === 0 || pct >= 90
+                                ? "var(--danger)"
+                                : pct >= 70
+                                  ? "#f59e0b"
+                                  : "var(--success)",
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      className="p-3 rounded-xl"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <div className="opacity-70">Monthly AI Calls</div>
+                      <div className="font-bold text-sm mt-0.5">
+                        {adminUsage.monthly.calls.toLocaleString()} calls
+                      </div>
+                      {adminUsage.limits && (
+                        <div className="text-[11px] opacity-70 mt-0.5">
+                          Caps: {adminUsage.limits.userDailyScanLimit} scans &amp;{" "}
+                          {adminUsage.limits.userDailyDeckLimit} decks / user / day
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {editLimitsOpen && limitDraft && (
+                <form
+                  onSubmit={saveAdminLimits}
+                  className="p-4 rounded-2xl border space-y-4"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Adjust shared server AI limits live — changes take effect immediately without restarting Docker. Set any daily/monthly cap to{" "}
+                    <strong className="font-mono">0</strong> to pause shared AI credits while keeping offline/local scanning active.
+                  </div>
+
+                  {/* Monthly Token Budget with quick presets */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold">
+                      Global Monthly Token Budget
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={500_000_000}
+                        step={100_000}
+                        value={limitDraft.globalMonthlyTokenBudget}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            globalMonthlyTokenBudget: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          })
+                        }
+                        className="input-field text-sm w-44 font-mono"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "Pause (0)", value: 0 },
+                          { label: "1M", value: 1_000_000 },
+                          { label: "5M", value: 5_000_000 },
+                          { label: "10M", value: 10_000_000 },
+                          { label: "25M", value: 25_000_000 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setLimitDraft({
+                                ...limitDraft,
+                                globalMonthlyTokenBudget: preset.value,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold"
+                            style={
+                              limitDraft.globalMonthlyTokenBudget === preset.value
+                                ? {
+                                    backgroundColor: "var(--accent)",
+                                    color: "var(--accent-fg)",
+                                    borderColor: "var(--accent)",
+                                  }
+                                : { backgroundColor: "var(--surface)" }
+                            }
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Daily & Burst Limits Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Per-User Daily Scans
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10_000}
+                        value={limitDraft.userDailyScanLimit}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            userDailyScanLimit: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Per-User Daily AI Decks
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1_000}
+                        value={limitDraft.userDailyDeckLimit}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            userDailyDeckLimit: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Server Daily Scans Cap
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100_000}
+                        value={limitDraft.globalDailyScanLimit}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            globalDailyScanLimit: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Server Daily AI Decks Cap
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10_000}
+                        value={limitDraft.globalDailyDeckLimit}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            globalDailyDeckLimit: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Burst Limit: Scans / Min
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={limitDraft.userBurstScansPerMin}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            userBurstScansPerMin: Math.max(
+                              1,
+                              Number(e.target.value) || 1
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        Burst Limit: Decks / Min
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={limitDraft.userBurstDecksPerMin}
+                        onChange={(e) =>
+                          setLimitDraft({
+                            ...limitDraft,
+                            userBurstDecksPerMin: Math.max(
+                              1,
+                              Number(e.target.value) || 1
+                            ),
+                          })
+                        }
+                        className="input-field text-sm font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {limitsMsg && (
+                    <p
+                      className="text-xs font-semibold"
+                      style={{ color: "var(--success)" }}
+                    >
+                      {limitsMsg}
+                    </p>
+                  )}
+                  {limitsError && (
+                    <p
+                      className="text-xs font-semibold"
+                      style={{ color: "var(--danger)" }}
+                    >
+                      {limitsError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingLimits}
+                      className="btn-primary text-xs inline-flex items-center gap-1.5 px-4 disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingLimits ? "Saving..." : "Save Guardrails"}</span>
+                    </button>
+                    {adminUsage.hasLimitOverrides && (
+                      <button
+                        type="button"
+                        disabled={savingLimits}
+                        onClick={resetAdminLimitsToDefaults}
+                        className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3.5 disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset to .env Defaults</span>
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {adminUsage.todayByUser.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold opacity-75">
+                    Today&apos;s AI Usage by Account
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {adminUsage.todayByUser.map((u) => (
+                      <div
+                        key={u.username}
+                        className="px-3 py-2 rounded-xl flex items-center justify-between gap-2"
+                        style={{ backgroundColor: "var(--surface-2)" }}
+                      >
+                        <span className="font-semibold">{u.username}</span>
+                        <span className="opacity-80">
+                          {u.scans} scans · {u.decks} decks ·{" "}
+                          {u.tokens.toLocaleString()} tok
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2.5 pt-4 border-t">
                 <div className="flex flex-wrap items-center justify-between gap-2">

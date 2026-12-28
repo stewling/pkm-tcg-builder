@@ -12,9 +12,14 @@ import { env } from "@/lib/env";
 import { computeRoleTags } from "@/lib/role-tagger";
 import {
   downloadAndCacheImage,
+  fileExists,
   getCardThumbRelativePath,
+  getPokedexArtworkRelativePath,
+  getPokedexRemoteArtworkUrl,
   getSetAssetRelativePath,
+  resolveSafeMediaPath,
 } from "@/lib/media-cache";
+import { NATIONAL_POKEDEX } from "@/lib/pokedex";
 import {
   fetchGbpFxRates,
   parsePtcgApiPricing,
@@ -623,6 +628,50 @@ export interface CatalogSyncStats {
   fingerprintsIndexed: number;
   pricesUpdated: number;
   artworkEnriched: number;
+}
+
+/**
+ * Pre-caches uniform official Pokémon artwork (256x256 WebP) locally on disk
+ * for all 1,025 National Pokédex species so /pokedex loads 100% locally with zero missing art.
+ */
+async function cacheAllPokedexOfficialArtwork(): Promise<number> {
+  if (!env.cacheCardImages) return 0;
+
+  const missingDexIds: number[] = [];
+  for (const sp of NATIONAL_POKEDEX) {
+    const rel = getPokedexArtworkRelativePath(sp.dexId);
+    const primary = resolveSafeMediaPath(rel.split("/"));
+    const tmp = resolveSafeMediaPath(rel.split("/"), "/tmp/pkm-media-cache");
+    const hasPrimary = primary ? await fileExists(primary) : false;
+    const hasTmp = !hasPrimary && tmp ? await fileExists(tmp) : false;
+    if (!hasPrimary && !hasTmp) {
+      missingDexIds.push(sp.dexId);
+    }
+  }
+
+  if (missingDexIds.length === 0) return 0;
+
+  console.log(
+    `[sync:pokedex-art] Caching official artwork locally for ${missingDexIds.length} National Pokédex Pokémon...`
+  );
+
+  let cached = 0;
+  await runWithConcurrency(missingDexIds, 12, async (dexId) => {
+    const rel = getPokedexArtworkRelativePath(dexId);
+    const dl = await downloadAndCacheImage(
+      getPokedexRemoteArtworkUrl(dexId),
+      rel,
+      { width: 256, quality: 84 }
+    );
+    if (dl.buffer) cached += 1;
+  });
+
+  if (cached > 0) {
+    console.log(
+      `[sync:pokedex-art] Cached ${cached} official Pokédex artworks locally.`
+    );
+  }
+  return cached;
 }
 
 /**
@@ -1238,7 +1287,14 @@ export async function syncUkCatalog(options?: {
     await backfillThumbnailsAndFingerprints();
   }
 
-  // Pass E: Sync & weekly-refresh UK GBP card prices (Cardmarket + TCGplayer -> GBP)
+  // Pass E: Pre-cache all 1,025 official National Pokédex artworks locally on disk
+  try {
+    await cacheAllPokedexOfficialArtwork();
+  } catch (err) {
+    console.warn("[sync:pokedex-art] Warning:", String(err));
+  }
+
+  // Pass F: Sync & weekly-refresh UK GBP card prices (Cardmarket + TCGplayer -> GBP)
   try {
     stats.pricesUpdated += await syncCardPrices(fxRates);
   } catch (err) {

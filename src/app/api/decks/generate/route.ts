@@ -257,6 +257,7 @@ export async function POST(req: NextRequest) {
         baseMetaCardNames,
       },
       apiKey: guard.allowed ? guard.apiKey : null,
+      aiTargets: guard.allowed ? guard.targets : [],
       aiUnavailableReason: guard.reason,
     });
   } catch (err) {

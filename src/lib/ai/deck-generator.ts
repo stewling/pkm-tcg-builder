@@ -13,7 +13,11 @@ import {
   type OwnershipMode,
   type RuleCard,
 } from "@/lib/tcg-rules";
-import { generateGeminiJson } from "./gemini";
+import {
+  buildTargetForProvider,
+  generateAiJson,
+  type ResolvedAiTarget,
+} from "./providers";
 
 export interface CandidatePoolCard extends RuleCard {
   ownedUngradedQty: number;
@@ -729,9 +733,16 @@ export async function generateHybridDeck(params: {
   formatRules: FormatRuleConfig;
   req: DeckGenRequest;
   apiKey?: string | null;
+  aiTargets?: ResolvedAiTarget[];
   aiUnavailableReason?: string;
 }): Promise<GeneratedDeckResult> {
-  const { pool, formatRules, req, apiKey, aiUnavailableReason } = params;
+  const { pool, formatRules, req, apiKey, aiTargets, aiUnavailableReason } = params;
+  const resolvedTargets: ResolvedAiTarget[] =
+    aiTargets && aiTargets.length > 0
+      ? aiTargets
+      : apiKey
+        ? [buildTargetForProvider("gemini", apiKey)]
+        : [];
 
   // Stage 0: Pre-flight check so we never burn AI credits or build junk decks on tiny collections
   const readiness = checkCollectionReadiness({
@@ -747,7 +758,7 @@ export async function generateHybridDeck(params: {
     );
   }
 
-  if (!apiKey) {
+  if (resolvedTargets.length === 0) {
     const offline = buildDeterministicDeck({ pool, formatRules, req });
     return {
       ...offline,
@@ -835,15 +846,15 @@ Return ONLY valid JSON:
         ? `${goalDescription}\n\nCANDIDATE_MANIFEST:\n${JSON.stringify(compactManifest)}`
         : `${goalDescription}\n\nYour previous draft failed validation/playability with these EXACT issues — FIX EVERY SINGLE ONE:\n- ${lastErrors.join("\n- ")}\n\nCANDIDATE_MANIFEST:\n${JSON.stringify(compactManifest)}`;
 
-    const aiRes = await generateGeminiJson<AiDeckPayload>(
+    const aiRes = await generateAiJson<AiDeckPayload>(
       systemPrompt,
       userPrompt,
-      apiKey,
+      resolvedTargets,
       { temperature: req.mode === "surprise_me" ? 0.65 : 0.3 }
     );
     totalIn += aiRes.inputTokens;
     totalOut += aiRes.outputTokens;
-    modelUsed = aiRes.model;
+    modelUsed = `${aiRes.provider}:${aiRes.model}`;
 
     if (!aiRes.data || !Array.isArray(aiRes.data.cards)) {
       lastErrors = [aiRes.error ?? "Invalid JSON response from AI"];

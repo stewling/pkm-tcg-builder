@@ -6,6 +6,7 @@ import { userSettings } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { isValidTheme } from "@/lib/themes";
 import { encryptSecret } from "@/lib/crypto";
+import { VALID_AI_PROVIDERS } from "@/lib/ai/providers";
 
 const updateSettingsSchema = z.object({
   theme: z.string().optional(),
@@ -15,6 +16,7 @@ const updateSettingsSchema = z.object({
   defaultFormat: z
     .enum(["unlimited", "standard", "expanded", "glc"])
     .optional(),
+  aiProvider: z.string().max(32).optional(),
   customAiKey: z.string().max(256).nullable().optional(),
 });
 
@@ -28,6 +30,7 @@ export async function GET() {
     enableTradeMatching: user.enableTradeMatching,
     autoOfferSparesOverFour: user.autoOfferSparesOverFour,
     defaultFormat: user.defaultFormat,
+    aiProvider: user.aiProvider,
     hasCustomAiKey: user.hasCustomAiKey,
   });
 }
@@ -52,6 +55,9 @@ export async function PATCH(req: NextRequest) {
   if (data.theme !== undefined && !isValidTheme(data.theme)) {
     return NextResponse.json({ error: "Unknown theme" }, { status: 400 });
   }
+  if (data.aiProvider !== undefined && !VALID_AI_PROVIDERS.has(data.aiProvider)) {
+    return NextResponse.json({ error: "Unknown AI provider" }, { status: 400 });
+  }
 
   const updateFields: Record<string, unknown> = { updatedAt: new Date() };
   if (data.theme !== undefined) updateFields.theme = data.theme;
@@ -66,6 +72,12 @@ export async function PATCH(req: NextRequest) {
   }
   if (data.defaultFormat !== undefined) {
     updateFields.defaultFormat = data.defaultFormat;
+  }
+  if (data.aiProvider !== undefined) {
+    updateFields.aiProvider = data.aiProvider;
+    if (data.aiProvider === "server") {
+      updateFields.encryptedCustomAiKey = null;
+    }
   }
   if (data.customAiKey !== undefined) {
     const trimmed = data.customAiKey?.trim() ?? "";
@@ -84,6 +96,7 @@ export async function PATCH(req: NextRequest) {
       autoOfferSparesOverFour:
         data.autoOfferSparesOverFour ?? user.autoOfferSparesOverFour,
       defaultFormat: data.defaultFormat ?? user.defaultFormat,
+      aiProvider: data.aiProvider ?? user.aiProvider,
       encryptedCustomAiKey:
         data.customAiKey !== undefined
           ? data.customAiKey?.trim()

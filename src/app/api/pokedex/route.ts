@@ -7,6 +7,7 @@ import {
   getCardHighResRelativePath,
   toCardThumbUrl,
   toMediaUrl,
+  toPokedexArtworkUrl,
 } from "@/lib/media-cache";
 import {
   matchCardNameToDexIds,
@@ -206,7 +207,7 @@ export async function GET() {
       caught,
       ownedCardCount: uniqueOwnedCards,
       totalCopies,
-      coverThumbUrl: coverCard?.thumbUrl ?? null,
+      artworkUrl: toPokedexArtworkUrl(sp.dexId),
       types: coverCard?.types ?? [],
       cards: ownedCards,
     };

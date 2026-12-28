@@ -37,9 +37,37 @@ export const env = {
   syncCron: process.env.SYNC_CRON ?? "0 3 * * 0",
   syncOnEmptyBoot: parseBoolEnv(process.env.SYNC_ON_EMPTY_BOOT, true),
   pokemonTcgApiKey: process.env.POKEMON_TCG_API_KEY?.trim() ?? "",
+  aiProvider: (process.env.AI_PROVIDER?.trim().toLowerCase() || "auto") as
+    | "auto"
+    | "gemini"
+    | "groq"
+    | "openrouter"
+    | "openai"
+    | "anthropic"
+    | "ollama",
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? "",
   geminiVisionModel: process.env.GEMINI_VISION_MODEL ?? "gemini-2.5-flash",
   geminiDeckModel: process.env.GEMINI_DECK_MODEL ?? "gemini-2.5-flash",
+  groqApiKey: process.env.GROQ_API_KEY?.trim() ?? "",
+  groqVisionModel:
+    process.env.GROQ_VISION_MODEL ?? "meta-llama/llama-4-scout-17b-16e-instruct",
+  groqDeckModel: process.env.GROQ_DECK_MODEL ?? "llama-3.3-70b-versatile",
+  openRouterApiKey: process.env.OPENROUTER_API_KEY?.trim() ?? "",
+  openRouterVisionModel:
+    process.env.OPENROUTER_VISION_MODEL ?? "google/gemma-3-27b-it:free",
+  openRouterDeckModel:
+    process.env.OPENROUTER_DECK_MODEL ?? "google/gemma-3-27b-it:free",
+  openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
+  openaiVisionModel: process.env.OPENAI_VISION_MODEL ?? "gpt-4o-mini",
+  openaiDeckModel: process.env.OPENAI_DECK_MODEL ?? "gpt-4o-mini",
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() ?? "",
+  anthropicVisionModel:
+    process.env.ANTHROPIC_VISION_MODEL ?? "claude-3-5-haiku-latest",
+  anthropicDeckModel:
+    process.env.ANTHROPIC_DECK_MODEL ?? "claude-3-5-haiku-latest",
+  ollamaBaseUrl: (process.env.OLLAMA_BASE_URL ?? "").trim().replace(/\/+$/, ""),
+  ollamaVisionModel: process.env.OLLAMA_VISION_MODEL ?? "llama3.2-vision",
+  ollamaDeckModel: process.env.OLLAMA_DECK_MODEL ?? "llama3.2",
   aiLimits: {
     userBurstScansPerMin: parseIntEnv(
       process.env.AI_USER_BURST_SCANS_PER_MIN,

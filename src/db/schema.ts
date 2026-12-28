@@ -115,6 +115,7 @@ export const userSettings = pgTable("user_settings", {
     .notNull()
     .default(false),
   defaultFormat: text("default_format").notNull().default("unlimited"),
+  aiProvider: text("ai_provider").notNull().default("server"),
   encryptedCustomAiKey: text("encrypted_custom_ai_key"),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
@@ -436,6 +437,14 @@ export const scanCache = pgTable("scan_cache", {
   extractedJson: jsonb("extracted_json").$type<Record<string, unknown>>().notNull(),
   source: text("source").notNull(), // local | ai
   createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+export const serverSettings = pgTable("server_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
 });

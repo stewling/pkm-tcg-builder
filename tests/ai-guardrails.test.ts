@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { evaluateBudgetDecision } from "@/lib/ai/guardrails";
+import {
+  evaluateBudgetDecision,
+  mergeAiLimitsWithOverrides,
+} from "@/lib/ai/guardrails";
 
 const SAFE_LIMITS = {
   burstPerMin: 6,
@@ -60,5 +63,28 @@ describe("AI Credit-Protection Guardrails", () => {
       { hasApiKey: true, usingPersonalKey: true }
     );
     expect(res.allowed).toBe(true);
+  });
+
+  it("merges admin DB limit overrides cleanly over .env defaults and supports 0 as a kill-switch", () => {
+    const defaults = {
+      userDailyScanLimit: 40,
+      userDailyDeckLimit: 10,
+      userBurstScansPerMin: 8,
+      userBurstDecksPerMin: 3,
+      globalDailyScanLimit: 150,
+      globalDailyDeckLimit: 40,
+      globalMonthlyTokenBudget: 5_000_000,
+    };
+
+    const merged = mergeAiLimitsWithOverrides(defaults, {
+      globalMonthlyTokenBudget: 12_000_000,
+      userDailyScanLimit: 0,
+      userBurstScansPerMin: 0, // clamped to min 1
+    });
+
+    expect(merged.globalMonthlyTokenBudget).toBe(12_000_000);
+    expect(merged.userDailyScanLimit).toBe(0);
+    expect(merged.userBurstScansPerMin).toBe(1);
+    expect(merged.globalDailyScanLimit).toBe(150);
   });
 });

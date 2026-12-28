@@ -65,6 +65,7 @@ export interface AuthUser {
   enableTradeMatching: boolean;
   autoOfferSparesOverFour: boolean;
   defaultFormat: string;
+  aiProvider: string;
   hasCustomAiKey: boolean;
 }
 
@@ -148,6 +149,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
       enableTradeMatching: userSettings.enableTradeMatching,
       autoOfferSparesOverFour: userSettings.autoOfferSparesOverFour,
       defaultFormat: userSettings.defaultFormat,
+      aiProvider: userSettings.aiProvider,
       encryptedCustomAiKey: userSettings.encryptedCustomAiKey,
     })
     .from(sessions)
@@ -169,6 +171,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     enableTradeMatching: row.enableTradeMatching ?? false,
     autoOfferSparesOverFour: row.autoOfferSparesOverFour ?? false,
     defaultFormat: row.defaultFormat ?? "unlimited",
+    aiProvider: row.aiProvider ?? "server",
     hasCustomAiKey: Boolean(row.encryptedCustomAiKey),
   };
 }

@@ -13,9 +13,9 @@ import {
 import { runLocalCardOcr } from "@/lib/scanner/ocr";
 import { checkAiGuardrails, logAiUsage } from "@/lib/ai/guardrails";
 import {
-  extractCardWithGeminiVision,
+  extractCardWithVisionFallbackChain,
   type VisionCardExtraction,
-} from "@/lib/ai/gemini";
+} from "@/lib/ai/providers";
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB safety cap (client compresses to ~250 KB)
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -284,26 +284,28 @@ export async function POST(req: NextRequest) {
       .limit(1);
 
     let aiExtract: VisionCardExtraction | null = null;
+    let visionProviderLabel = "AI Vision";
 
     if (cached && cached.source === "ai") {
       aiExtract = cached.extractedJson as unknown as VisionCardExtraction;
       usedTier = "ai_cached";
     } else {
       const guard = await checkAiGuardrails(user.id, "scan");
-      if (!guard.allowed || !guard.apiKey) {
+      if (!guard.allowed || guard.targets.length === 0) {
         aiNotice =
           guard.reason ??
           "AI fallback unavailable — showing local server matches instead.";
       } else {
-        const visionRes = await extractCardWithGeminiVision(
+        const visionRes = await extractCardWithVisionFallbackChain(
           buffer,
           file.type,
-          guard.apiKey
+          guard.targets
         );
+        visionProviderLabel = visionRes.providerLabel || "AI Vision";
         await logAiUsage({
           userId: user.id,
           actionType: "scan",
-          model: visionRes.model,
+          model: `${visionRes.provider}:${visionRes.model}`,
           usedPersonalKey: guard.usedPersonalKey,
           inputTokens: visionRes.inputTokens,
           outputTokens: visionRes.outputTokens,
@@ -349,7 +351,7 @@ export async function POST(req: NextRequest) {
           reason:
             usedTier === "ai_cached"
               ? "AI Vision (Cached)"
-              : "AI Vision + Local Catalog",
+              : `${visionProviderLabel} Vision + Local Catalog`,
         });
       }
     }

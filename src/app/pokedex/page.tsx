@@ -62,7 +62,7 @@ interface PokedexEntry {
   caught: boolean;
   ownedCardCount: number;
   totalCopies: number;
-  coverThumbUrl: string | null;
+  artworkUrl: string;
   types: string[];
   cards: PokedexOwnedCard[];
 }
@@ -505,7 +505,7 @@ export default function PokedexPage() {
           {Array.from({ length: 18 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[245/342] rounded-xl animate-pulse"
+              className="aspect-square rounded-xl animate-pulse"
               style={{ backgroundColor: "var(--surface-2)" }}
             />
           ))}
@@ -531,42 +531,27 @@ export default function PokedexPage() {
                       borderColor: "#10b981",
                       boxShadow: "0 0 0 1px rgba(16, 185, 129, 0.45)",
                     }
-                  : { opacity: 0.72 }
+                  : undefined
               }
             >
-              <div className="relative w-full aspect-[245/342] rounded-lg overflow-hidden bg-black/25 flex items-center justify-center">
-                {entry.caught && entry.coverThumbUrl ? (
-                  <img
-                    src={entry.coverThumbUrl}
-                    alt={entry.name}
-                    loading="lazy"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src =
-                        "/card-placeholder.svg";
-                    }}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center p-2 text-center gap-1.5">
-                    {/* Uncaught Poké Ball Silhouette */}
-                    <svg
-                      viewBox="0 0 64 64"
-                      className="w-10 h-10 opacity-25"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3.5"
-                      aria-hidden="true"
-                    >
-                      <circle cx="32" cy="32" r="26" />
-                      <line x1="6" y1="32" x2="22" y2="32" />
-                      <line x1="42" y1="32" x2="58" y2="32" />
-                      <circle cx="32" cy="32" r="9" />
-                    </svg>
-                    <span className="text-[10px] font-mono opacity-55">
-                      {padDex(entry.dexId)}
-                    </span>
-                  </div>
-                )}
+              <div
+                className="relative w-full aspect-square rounded-lg overflow-hidden flex items-center justify-center p-2"
+                style={{
+                  background: entry.caught
+                    ? "radial-gradient(circle at 50% 45%, rgba(16, 185, 129, 0.18), rgba(0, 0, 0, 0.28) 75%)"
+                    : "radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.34) 75%)",
+                }}
+              >
+                <img
+                  src={entry.artworkUrl}
+                  alt={entry.name}
+                  loading="lazy"
+                  className={`w-full h-full object-contain drop-shadow-md transition-all ${
+                    entry.caught
+                      ? ""
+                      : "grayscale opacity-35 brightness-75"
+                  }`}
+                />
 
                 {/* Dex Number Pill */}
                 <span
@@ -595,7 +580,11 @@ export default function PokedexPage() {
               </div>
 
               <div className="px-0.5 flex items-center justify-between gap-1">
-                <span className="font-bold text-xs truncate">
+                <span
+                  className={`font-bold text-xs truncate ${
+                    entry.caught ? "" : "opacity-65"
+                  }`}
+                >
                   {entry.name}
                 </span>
                 {entry.types.length > 0 && (
@@ -619,42 +608,60 @@ export default function PokedexPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="text-xs font-mono font-bold px-2 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: "var(--surface-2)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    {padDex(activeSpecies.dexId)}
-                  </span>
-                  <span
-                    className="text-xs font-bold px-2.5 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: activeSpecies.caught
-                        ? "rgba(16, 185, 129, 0.18)"
-                        : "var(--surface-2)",
-                      color: activeSpecies.caught
-                        ? "var(--success)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    {activeSpecies.caught
-                      ? `Caught · ${activeSpecies.ownedCardCount} unique (${activeSpecies.totalCopies} copies)`
-                      : "Not Caught Yet"}
-                  </span>
-                  <span
-                    className="text-xs"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Gen {activeSpecies.generation}
-                  </span>
+              <div className="flex items-center gap-3.5">
+                <div
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl p-1.5 border flex items-center justify-center shrink-0"
+                  style={{
+                    background: activeSpecies.caught
+                      ? "radial-gradient(circle at 50% 45%, rgba(16, 185, 129, 0.2), var(--surface-2))"
+                      : "var(--surface-2)",
+                  }}
+                >
+                  <img
+                    src={activeSpecies.artworkUrl}
+                    alt={activeSpecies.name}
+                    className={`w-full h-full object-contain drop-shadow ${
+                      activeSpecies.caught ? "" : "grayscale opacity-50"
+                    }`}
+                  />
                 </div>
-                <h2 className="text-2xl font-bold mt-1">
-                  {activeSpecies.name}
-                </h2>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="text-xs font-mono font-bold px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: "var(--surface-2)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      {padDex(activeSpecies.dexId)}
+                    </span>
+                    <span
+                      className="text-xs font-bold px-2.5 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: activeSpecies.caught
+                          ? "rgba(16, 185, 129, 0.18)"
+                          : "var(--surface-2)",
+                        color: activeSpecies.caught
+                          ? "var(--success)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      {activeSpecies.caught
+                        ? `Caught · ${activeSpecies.ownedCardCount} unique (${activeSpecies.totalCopies} copies)`
+                        : "Not Caught Yet"}
+                    </span>
+                    <span
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Gen {activeSpecies.generation}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl font-bold mt-1">
+                    {activeSpecies.name}
+                  </h2>
+                </div>
               </div>
 
               <button

@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { cards, deckCards, decks, type DeckPlayGuide } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { checkAiGuardrails, logAiUsage } from "@/lib/ai/guardrails";
-import { generateGeminiJson } from "@/lib/ai/gemini";
+import { generateAiJson } from "@/lib/ai/providers";
 import { buildDeterministicPlayGuide } from "@/lib/ai/deck-generator";
 
 /**
@@ -59,12 +59,12 @@ export async function POST(
   const guard = await checkAiGuardrails(user.id, "deck_tips");
   let guide: DeckPlayGuide | null = null;
 
-  if (guard.allowed && guard.apiKey && rows.length > 0) {
+  if (guard.allowed && guard.targets.length > 0 && rows.length > 0) {
     const deckListText = rows
       .map((r) => `${r.quantity}x ${r.name} (${r.supertype})`)
       .join("\n");
 
-    const aiRes = await generateGeminiJson<DeckPlayGuide>(
+    const aiRes = await generateAiJson<DeckPlayGuide>(
       `You are a Pokemon TCG coach. Given a decklist, return ONLY valid JSON:
 {
   "winCondition": "clear 1-2 sentence win condition",
@@ -74,13 +74,13 @@ export async function POST(
   "watchOuts": ["Weakness or matchup watch-out"]
 }`,
       `Deck Name: ${deck.name}\nFormat: ${deck.format}\nCards:\n${deckListText}`,
-      guard.apiKey
+      guard.targets
     );
 
     await logAiUsage({
       userId: user.id,
       actionType: "deck_tips",
-      model: aiRes.model,
+      model: `${aiRes.provider}:${aiRes.model}`,
       usedPersonalKey: guard.usedPersonalKey,
       inputTokens: aiRes.inputTokens,
       outputTokens: aiRes.outputTokens,

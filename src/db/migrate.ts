@@ -38,9 +38,11 @@ CREATE TABLE IF NOT EXISTS user_settings (
   enable_trade_matching BOOLEAN NOT NULL DEFAULT FALSE,
   auto_offer_spares_over_four BOOLEAN NOT NULL DEFAULT FALSE,
   default_format TEXT NOT NULL DEFAULT 'unlimited',
+  ai_provider TEXT NOT NULL DEFAULT 'server',
   encrypted_custom_ai_key TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ai_provider TEXT NOT NULL DEFAULT 'server';
 
 CREATE TABLE IF NOT EXISTS card_sets (
   id TEXT PRIMARY KEY,
@@ -246,6 +248,12 @@ CREATE TABLE IF NOT EXISTS scan_cache (
   extracted_json JSONB NOT NULL,
   source TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS server_settings (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 `;
 

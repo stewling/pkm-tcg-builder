@@ -3,7 +3,7 @@ import path from "path";
 import sharp from "sharp";
 import { env } from "./env";
 
-const ALLOWED_TOP_DIRS = new Set(["cards", "sets"]);
+const ALLOWED_TOP_DIRS = new Set(["cards", "sets", "pokedex"]);
 let loggedWriteWarning = false;
 
 /**
@@ -45,6 +45,18 @@ export function getSetAssetRelativePath(
   kind: "logo" | "symbol"
 ): string {
   return `sets/${sanitizeSegment(setId)}_${kind}.webp`;
+}
+
+export function getPokedexArtworkRelativePath(dexId: number): string {
+  return `pokedex/${dexId}.webp`;
+}
+
+export function getPokedexRemoteArtworkUrl(dexId: number): string {
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${dexId}.png`;
+}
+
+export function toPokedexArtworkUrl(dexId: number): string {
+  return `/api/media/${getPokedexArtworkRelativePath(dexId)}`;
 }
 
 export function toMediaUrl(

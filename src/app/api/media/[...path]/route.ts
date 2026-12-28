@@ -7,6 +7,7 @@ import { cardFingerprints, cards, cardSets } from "@/db/schema";
 import {
   downloadAndCacheImage,
   fileExists,
+  getPokedexRemoteArtworkUrl,
   resolveSafeMediaPath,
 } from "@/lib/media-cache";
 import { computeVisualFingerprint } from "@/lib/scanner/fingerprint";
@@ -209,6 +210,40 @@ export async function GET(
       }
     }
     return NextResponse.json({ error: "Set asset not found" }, { status: 404 });
+  }
+
+  // 4) On-demand local cache for National Pokédex official Pokémon artwork (`/api/media/pokedex/{dexId}.webp`)
+  if (segments[0] === "pokedex") {
+    const filename = segments[segments.length - 1] ?? "";
+    const m = filename.match(/^(\d{1,4})\.webp$/);
+    if (m) {
+      const dexId = Number.parseInt(m[1], 10);
+      if (dexId >= 1 && dexId <= 1025) {
+        const rel = segments.join("/");
+        let dl = await downloadAndCacheImage(
+          getPokedexRemoteArtworkUrl(dexId),
+          rel,
+          { width: 256, quality: 84 }
+        );
+        if (!dl.buffer) {
+          dl = await downloadAndCacheImage(
+            `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexId}.png`,
+            rel,
+            { width: 256, quality: 84 }
+          );
+        }
+        if (dl.buffer) {
+          return new NextResponse(new Uint8Array(dl.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "image/webp",
+              "Cache-Control": "public, max-age=31536000, immutable",
+            },
+          });
+        }
+      }
+    }
+    return NextResponse.json({ error: "Pokedex artwork not found" }, { status: 404 });
   }
 
   return servePlaceholder();
