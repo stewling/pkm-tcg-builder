@@ -55,10 +55,20 @@ export async function GET(
       const remoteUrl = isLarge ? card?.imageLarge : card?.imageSmall;
       if (card && remoteUrl) {
         const rel = segments.join("/");
-        const dl = await downloadAndCacheImage(remoteUrl, rel, {
+        let dl = await downloadAndCacheImage(remoteUrl, rel, {
           width: isLarge ? 600 : 252,
           quality: isLarge ? 86 : 80,
         });
+        if (!dl.saved && remoteUrl.endsWith(".webp")) {
+          dl = await downloadAndCacheImage(
+            remoteUrl.replace(/\.webp$/, ".png"),
+            rel,
+            {
+              width: isLarge ? 600 : 252,
+              quality: isLarge ? 86 : 80,
+            }
+          );
+        }
         if (dl.saved) {
           await db
             .update(cards)
@@ -70,7 +80,23 @@ export async function GET(
   }
 
   if (!(await fileExists(safePath))) {
-    return NextResponse.redirect(new URL("/card-placeholder.svg", env.appUrl), 302);
+    const placeholderPath = path.join(
+      process.cwd(),
+      "public",
+      "card-placeholder.svg"
+    );
+    try {
+      const svg = await fs.readFile(/*turbopackIgnore: true*/ placeholderPath);
+      return new NextResponse(new Uint8Array(svg), {
+        status: 200,
+        headers: {
+          "Content-Type": "image/svg+xml",
+          "Cache-Control": "public, max-age=300",
+        },
+      });
+    } catch {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
   }
 
   const data = await fs.readFile(/*turbopackIgnore: true*/ safePath);

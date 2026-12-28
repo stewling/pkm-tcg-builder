@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, ilike, inArray, or, sql, asc } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql, asc } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems, wishlistItems } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
@@ -106,7 +106,11 @@ export async function GET(req: NextRequest) {
     .from(cards)
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(whereClause)
-    .orderBy(asc(cards.setId), asc(cards.localId))
+    .orderBy(
+      sql`CASE WHEN ${cards.localThumbPath} <> '' OR ${cards.imageSmall} <> '' THEN 0 ELSE 1 END`,
+      desc(cardSets.releaseDate),
+      asc(cards.localId)
+    )
     .limit(limit)
     .offset(offset);
 

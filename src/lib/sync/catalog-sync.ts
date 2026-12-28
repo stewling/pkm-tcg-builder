@@ -164,11 +164,15 @@ export async function syncUkCatalog(options?: {
   const existingCardRows = await db.select({ id: cards.id }).from(cards);
   const existingCardIds = new Set(existingCardRows.map((c) => c.id));
 
+  // Sync newest UK sets first so modern cards & Meta decks appear within seconds on first boot
+  const orderedSets = [...allSets].reverse();
   const targetSets = options?.maxNewSets
-    ? allSets.slice(-options.maxNewSets)
-    : allSets;
+    ? orderedSets.slice(0, options.maxNewSets)
+    : orderedSets;
 
+  let processedSets = 0;
   for (const brief of targetSets) {
+    processedSets += 1;
     const knownTotal = existingSets.get(brief.id);
     const remoteTotal = brief.cardCount?.total ?? 0;
 
@@ -287,10 +291,17 @@ export async function syncUkCatalog(options?: {
       let thumbBuffer: Buffer | null = null;
       if (imageSmall && env.cacheCardImages) {
         const rel = getCardThumbRelativePath(detail.id, cardDetail.id);
-        const dl = await downloadAndCacheImage(imageSmall, rel, {
+        let dl = await downloadAndCacheImage(imageSmall, rel, {
           width: 252,
           quality: 80,
         });
+        // Some older TCGdex sets only serve .png rather than .webp
+        if (!dl.saved && cardDetail.image) {
+          dl = await downloadAndCacheImage(`${cardDetail.image}/low.png`, rel, {
+            width: 252,
+            quality: 80,
+          });
+        }
         if (dl.saved) {
           localThumbPath = rel;
           thumbBuffer = dl.buffer;
@@ -389,6 +400,12 @@ export async function syncUkCatalog(options?: {
         }
       }
     });
+
+    if (newCardsInSet.length > 0) {
+      console.log(
+        `[sync:catalog] (${processedSets}/${targetSets.length}) ${detail.name} [${detail.id}]: synced ${newCardsInSet.length} cards`
+      );
+    }
   }
 
   // Backfill any cards that don't yet have visual fingerprints or cached thumbnails

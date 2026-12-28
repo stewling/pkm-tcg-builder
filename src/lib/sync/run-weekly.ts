@@ -62,6 +62,19 @@ export async function runWeeklySync(): Promise<WeeklySyncResult> {
     let metaDecksUpdated = 0;
 
     try {
+      rulesUpdated = await syncFormatRules();
+    } catch (err) {
+      errors.push(`Format rules sync error: ${String(err)}`);
+    }
+
+    // Seed meta decks early so the Meta tab is immediately usable during initial catalog sync
+    try {
+      metaDecksUpdated = await syncMetaDecks();
+    } catch (err) {
+      errors.push(`Initial meta decks sync error: ${String(err)}`);
+    }
+
+    try {
       const catStats = await syncUkCatalog();
       newSetsCount = catStats.newSetsCount;
       newCardsCount = catStats.newCardsCount;
@@ -70,16 +83,11 @@ export async function runWeeklySync(): Promise<WeeklySyncResult> {
       errors.push(`Catalog sync error: ${String(err)}`);
     }
 
-    try {
-      rulesUpdated = await syncFormatRules();
-    } catch (err) {
-      errors.push(`Format rules sync error: ${String(err)}`);
-    }
-
+    // Re-link meta deck cards against newly synced UK cards so artwork & card IDs match
     try {
       metaDecksUpdated = await syncMetaDecks();
     } catch (err) {
-      errors.push(`Meta decks sync error: ${String(err)}`);
+      errors.push(`Meta decks relink error: ${String(err)}`);
     }
 
     const status =

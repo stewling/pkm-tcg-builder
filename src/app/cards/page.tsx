@@ -43,6 +43,12 @@ export default function CardsExplorerPage() {
   const [selectedCard, setSelectedCard] = useState<ExplorerCard | null>(null);
 
   useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const initialQ = sp.get("q");
+    const initialSet = sp.get("setId");
+    if (initialQ) setQuery(initialQ);
+    if (initialSet) setSetId(initialSet);
+
     fetch("/api/cards/sets")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.sets && setSets(d.sets))
