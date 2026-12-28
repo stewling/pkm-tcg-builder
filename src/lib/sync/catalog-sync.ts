@@ -35,6 +35,7 @@ import {
   type RawTcgdexPricing,
 } from "@/lib/pricing";
 import { computeVisualFingerprint } from "@/lib/scanner/fingerprint";
+import { invalidateFingerprintCache } from "@/lib/scanner/matcher";
 
 const TCGDEX_BASE = "https://api.tcgdex.net/v2/en";
 const POKEMON_TCG_API_BASE = "https://api.pokemontcg.io/v2";
@@ -1012,7 +1013,10 @@ export async function syncUkCatalog(options?: {
   const allSets = await fetchJson<TcgdexSetBrief[]>(`${TCGDEX_BASE}/sets`);
   if (!allSets || allSets.length === 0) {
     console.warn("[sync:catalog] Upstream TCGdex unreachable; keeping local cache intact.");
-    return stats;
+    // Bust in-memory scanner fingerprint cache so newly indexed cards scan immediately
+  invalidateFingerprintCache();
+
+  return stats;
   }
 
   const existingSetRows = await db
@@ -1486,6 +1490,9 @@ export async function syncUkCatalog(options?: {
   } catch (err) {
     console.warn("[sync:snapshots] Snapshot warning:", String(err));
   }
+
+  // Bust in-memory scanner fingerprint cache so newly indexed cards scan immediately
+  invalidateFingerprintCache();
 
   return stats;
 }

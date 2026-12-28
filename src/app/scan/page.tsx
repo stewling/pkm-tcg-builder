@@ -6,12 +6,23 @@ import {
   Award,
   Camera,
   Check,
+  FolderHeart,
+  Grid3X3,
+  Lock,
+  Minus,
+  Plus,
+  RefreshCw,
   RotateCcw,
+  ScanLine,
   Search,
   Sparkles,
+  Undo2,
   Upload,
   WifiOff,
+  X,
+  Zap,
 } from "lucide-react";
+import { formatGbp } from "@/lib/pricing";
 
 interface ScanCandidate {
   cardId: string;
@@ -21,6 +32,7 @@ interface ScanCandidate {
   setName: string;
   rarity: string;
   thumbUrl: string;
+  avgGbp?: number | null;
   confidence: number;
   matchReason: string;
 }
@@ -42,17 +54,128 @@ interface ScanResponse {
   candidates: ScanCandidate[];
 }
 
+interface BinderSlot {
+  slotIndex: number;
+  row: number;
+  col: number;
+  isEmpty: boolean;
+  previewDataUrl: string;
+  topConfidence: number;
+  ocrSummary: { name: string | null; number: string | null; hp: number | null };
+  candidates: ScanCandidate[];
+  // Editable review state per slot
+  included: boolean;
+  selectedCandidateIdx: number;
+  quantity: number;
+  variant: "normal" | "reverse" | "holo" | "promo" | "firstEdition";
+  rescuingAi?: boolean;
+  aiNote?: string | null;
+}
+
+interface CustomCollectionOption {
+  id: string;
+  name: string;
+  excludeFromDecks: boolean;
+}
+
+type BinderLayoutId = "3x3" | "2x2" | "3x4";
+
+const LAYOUT_META: Record<
+  BinderLayoutId,
+  { rows: number; cols: number; label: string; aspect: string }
+> = {
+  "3x3": { rows: 3, cols: 3, label: "9-Pocket (3×3)", aspect: "aspect-[63/88]" },
+  "2x2": { rows: 2, cols: 2, label: "4-Pocket (2×2)", aspect: "aspect-[63/88]" },
+  "3x4": { rows: 4, cols: 3, label: "12-Pocket (3×4)", aspect: "aspect-[189/352]" },
+};
+
+function playScanChime() {
+  try {
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(35);
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.14);
+  } catch {
+    // Non-fatal on restricted audio contexts
+  }
+}
+
+function frameMad(a: Uint8Array, b: Uint8Array): number {
+  if (a.length !== b.length || a.length === 0) return 255;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function frameStdDev(a: Uint8Array): number {
+  if (a.length === 0) return 0;
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < a.length; i++) {
+    sum += a[i];
+    sumSq += a[i] * a[i];
+  }
+  const mean = sum / a.length;
+  return Math.sqrt(Math.max(0, sumSq / a.length - mean * mean));
+}
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+
 export default function ScannerPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const guideRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
+  // Stability detection refs for Live Auto-Scan (zero re-renders during motion checks)
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevSampleRef = useRef<Uint8Array | null>(null);
+  const lastScannedSampleRef = useRef<Uint8Array | null>(null);
+  const steadyTicksRef = useRef<number>(0);
+  const autoScanBusyRef = useRef<boolean>(false);
+
+  // Mode: starts in Single Card mode, with toggle to enable Binder Page scanning
+  const [scanMode, setScanMode] = useState<"single" | "binder">("single");
+  const [autoScanEnabled, setAutoScanEnabled] = useState(false);
+  const [turboAutoAdd, setTurboAutoAdd] = useState(false);
+  const [autoStatus, setAutoStatus] = useState<
+    "idle" | "aiming" | "steady" | "scanning" | "matched"
+  >("idle");
+
+  // Camera state
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+
+  // Single-card manual capture & live overlay state
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResponse | null>(null);
+  const [liveOverlay, setLiveOverlay] = useState<{
+    result: ScanResponse;
+    blob: Blob;
+    candidateIdx: number;
+  } | null>(null);
+
+  // Shared card options
   const [variant, setVariant] = useState("normal");
   const [quantityInput, setQuantityInput] = useState("1");
   const parsedQuantity = Math.max(
@@ -62,7 +185,38 @@ export default function ScannerPage() {
   const [isGraded, setIsGraded] = useState(false);
   const [gradingCompany, setGradingCompany] = useState("ACE");
   const [gradeValue, setGradeValue] = useState("10");
+  const [customCollections, setCustomCollections] = useState<
+    CustomCollectionOption[]
+  >([]);
+  const [selectedCustomColId, setSelectedCustomColId] = useState("");
+  const [collectorOnly, setCollectorOnly] = useState(false);
+
+  // Undoable toast + session log
+  const [undoToast, setUndoToast] = useState<{
+    label: string;
+    itemId?: string;
+  } | null>(null);
   const [sessionLog, setSessionLog] = useState<string[]>([]);
+
+  // Binder Page Scanner state
+  const [binderLayout, setBinderLayout] = useState<BinderLayoutId>("3x3");
+  const [binderScanning, setBinderScanning] = useState(false);
+  const [binderSlots, setBinderSlots] = useState<BinderSlot[]>([]);
+  const [binderSummary, setBinderSummary] = useState<{
+    layoutLabel: string;
+    totalSlots: number;
+    detectedCount: number;
+    emptyCount: number;
+  } | null>(null);
+  const [binderSaving, setBinderSaving] = useState(false);
+  const [binderMsg, setBinderMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/custom-collections")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d?.collections && setCustomCollections(d.collections))
+      .catch(() => {});
+  }, []);
 
   const startCamera = useCallback(async () => {
     if (
@@ -76,7 +230,6 @@ export default function ScannerPage() {
     }
 
     try {
-      // Reuse active live stream if still running
       const existing = streamRef.current;
       const isLive =
         existing &&
@@ -122,7 +275,8 @@ export default function ScannerPage() {
     setPreviewUrl(null);
     setResult(null);
     setLastBlob(null);
-    // Guarantee the kept-mounted video stays playing cleanly on iOS & Android
+    setLiveOverlay(null);
+    steadyTicksRef.current = 0;
     if (videoRef.current) {
       if (streamRef.current && videoRef.current.srcObject !== streamRef.current) {
         videoRef.current.srcObject = streamRef.current;
@@ -134,54 +288,287 @@ export default function ScannerPage() {
   }, [previewUrl, startCamera]);
 
   /**
-   * Captures the exact card region inside the on-screen dashed alignment guide,
+   * Captures the exact region inside the alignment guide (single card or full binder grid),
    * accurately accounting for CSS `object-cover` scaling on phone cameras.
    */
-  const captureLiveVideoCrop = (): Promise<Blob | null> => {
-    return new Promise((resolve) => {
-      const video = videoRef.current;
-      if (!video || !video.videoWidth || !video.videoHeight) return resolve(null);
+  const captureLiveVideoCrop = useCallback(
+    (targetW: number, targetH: number): Promise<Blob | null> => {
+      return new Promise((resolve) => {
+        const video = videoRef.current;
+        if (!video || !video.videoWidth || !video.videoHeight)
+          return resolve(null);
 
-      const canvas = document.createElement("canvas");
-      canvas.width = 630;
-      canvas.height = 880;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return resolve(null);
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(null);
 
-      const vRect = video.getBoundingClientRect();
-      const gRect = guideRef.current?.getBoundingClientRect();
+        const vRect = video.getBoundingClientRect();
+        const gRect = guideRef.current?.getBoundingClientRect();
 
-      if (vRect.width > 0 && vRect.height > 0 && gRect) {
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const scale = Math.max(vRect.width / vw, vRect.height / vh);
-        const renderedW = vw * scale;
-        const renderedH = vh * scale;
-        const offsetX = (renderedW - vRect.width) / 2;
-        const offsetY = (renderedH - vRect.height) / 2;
+        if (vRect.width > 0 && vRect.height > 0 && gRect) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const scale = Math.max(vRect.width / vw, vRect.height / vh);
+          const renderedW = vw * scale;
+          const renderedH = vh * scale;
+          const offsetX = (renderedW - vRect.width) / 2;
+          const offsetY = (renderedH - vRect.height) / 2;
 
-        const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
-        const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
-        const sw = Math.min(vw - sx, gRect.width / scale);
-        const sh = Math.min(vh - sy, gRect.height / scale);
+          const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
+          const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
+          const sw = Math.min(vw - sx, gRect.width / scale);
+          const sh = Math.min(vh - sy, gRect.height / scale);
 
-        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 630, 880);
-      } else {
-        ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, 630, 880);
+          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+        } else {
+          ctx.drawImage(
+            video,
+            0,
+            0,
+            video.videoWidth,
+            video.videoHeight,
+            0,
+            0,
+            targetW,
+            targetH
+          );
+        }
+
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
+      });
+    },
+    []
+  );
+
+  const sampleGuideGrayscale = useCallback((): Uint8Array | null => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+
+    if (!sampleCanvasRef.current) {
+      const c = document.createElement("canvas");
+      c.width = 32;
+      c.height = 44;
+      sampleCanvasRef.current = c;
+    }
+    const canvas = sampleCanvasRef.current;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+
+    const vRect = video.getBoundingClientRect();
+    const gRect = guideRef.current?.getBoundingClientRect();
+    if (vRect.width > 0 && vRect.height > 0 && gRect) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const scale = Math.max(vRect.width / vw, vRect.height / vh);
+      const renderedW = vw * scale;
+      const renderedH = vh * scale;
+      const offsetX = (renderedW - vRect.width) / 2;
+      const offsetY = (renderedH - vRect.height) / 2;
+      const sx = Math.max(0, (gRect.left - vRect.left + offsetX) / scale);
+      const sy = Math.max(0, (gRect.top - vRect.top + offsetY) / scale);
+      const sw = Math.min(vw - sx, gRect.width / scale);
+      const sh = Math.min(vh - sy, gRect.height / scale);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, 32, 44);
+    } else {
+      ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, 32, 44);
+    }
+
+    const imgData = ctx.getImageData(0, 0, 32, 44).data;
+    const gray = new Uint8Array(32 * 44);
+    for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
+      gray[p] = Math.round(
+        0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2]
+      );
+    }
+    return gray;
+  }, []);
+
+  const addCandidateToCollection = useCallback(
+    async (
+      candidate: ScanCandidate,
+      opts?: { qty?: number; varName?: string; keepLive?: boolean }
+    ) => {
+      const qty = opts?.qty ?? parsedQuantity;
+      const varName = opts?.varName ?? variant;
+      const res = await fetch("/api/collection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cardId: candidate.cardId,
+          variant: varName,
+          condition: "NM",
+          isGraded,
+          excludeFromDecks: collectorOnly,
+          customCollectionId: selectedCustomColId || null,
+          gradingCompany: isGraded ? gradingCompany : null,
+          gradeValue: isGraded ? gradeValue : null,
+          quantity: qty,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        playScanChime();
+        const label = `${qty}× ${candidate.name} (${candidate.setName} #${candidate.localId})${isGraded ? ` [${gradingCompany} ${gradeValue}]` : ` [${varName}]`}`;
+        setSessionLog((prev) => [label, ...prev]);
+        setUndoToast({ label, itemId: data.item?.id });
+        setQuantityInput("1");
+        if (opts?.keepLive) {
+          setLiveOverlay(null);
+          setAutoStatus("aiming");
+        } else {
+          resetForNextScan();
+        }
       }
+    },
+    [
+      parsedQuantity,
+      variant,
+      isGraded,
+      collectorOnly,
+      selectedCustomColId,
+      gradingCompany,
+      gradeValue,
+      resetForNextScan,
+    ]
+  );
 
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
-    });
+  const undoLastAdd = async () => {
+    if (!undoToast?.itemId) {
+      setUndoToast(null);
+      return;
+    }
+    await fetch(`/api/collection?id=${encodeURIComponent(undoToast.itemId)}`, {
+      method: "DELETE",
+    }).catch(() => {});
+    setSessionLog((prev) => prev.filter((l) => l !== undoToast.label));
+    setUndoToast(null);
   };
 
-  /**
-   * Compresses uploaded photos preserving aspect ratio so server-side auto-crop
-   * detects the exact card rectangle cleanly without distorting proportions.
-   */
-  const compressUploadedImage = (img: HTMLImageElement): Promise<Blob | null> => {
+  // Continuous Barcode-Style Live Auto-Scan Loop (Single Card mode only)
+  useEffect(() => {
+    if (
+      scanMode !== "single" ||
+      !autoScanEnabled ||
+      !cameraReady ||
+      previewUrl
+    ) {
+      setAutoStatus("idle");
+      return;
+    }
+
+    setAutoStatus("aiming");
+    const timer = setInterval(async () => {
+      if (autoScanBusyRef.current) return;
+      // Pause scanning while user is confirming a matched card in the overlay HUD
+      if (liveOverlay) return;
+
+      const sample = sampleGuideGrayscale();
+      if (!sample) return;
+
+      // Ignore empty flat desk / black background
+      if (frameStdDev(sample) < 16) {
+        steadyTicksRef.current = 0;
+        prevSampleRef.current = sample;
+        setAutoStatus("aiming");
+        return;
+      }
+
+      // If this is still the same card sitting motionless in frame, wait until user swaps it
+      if (
+        lastScannedSampleRef.current &&
+        frameMad(sample, lastScannedSampleRef.current) < 13
+      ) {
+        prevSampleRef.current = sample;
+        return;
+      }
+
+      if (prevSampleRef.current) {
+        const diff = frameMad(sample, prevSampleRef.current);
+        if (diff < 8.5) {
+          steadyTicksRef.current += 1;
+          setAutoStatus("steady");
+        } else {
+          steadyTicksRef.current = 0;
+          setAutoStatus("aiming");
+        }
+      }
+      prevSampleRef.current = sample;
+
+      // Held steady for ~0.6s (2 consecutive ticks) -> auto-capture & match locally!
+      if (steadyTicksRef.current >= 2) {
+        steadyTicksRef.current = 0;
+        autoScanBusyRef.current = true;
+        setAutoStatus("scanning");
+
+        try {
+          const blob = await captureLiveVideoCrop(630, 880);
+          if (!blob) return;
+          lastScannedSampleRef.current = sample;
+
+          const form = new FormData();
+          form.append("image", blob, "live-scan.jpg");
+          form.append("useAiFallback", "false");
+          form.append("fastMode", "true");
+          form.append("skipAutoCrop", "true");
+
+          const res = await fetch("/api/scan", { method: "POST", body: form });
+          if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+          }
+          if (!res.ok) return;
+          const data: ScanResponse = await res.json();
+          const top = data.candidates?.[0];
+
+          if (top && top.confidence >= 55) {
+            if (turboAutoAdd && top.confidence >= 85) {
+              setAutoStatus("matched");
+              await addCandidateToCollection(top, {
+                qty: 1,
+                varName: data.suggestedVariant || variant,
+                keepLive: true,
+              });
+            } else {
+              playScanChime();
+              setAutoStatus("matched");
+              if (data.suggestedVariant) setVariant(data.suggestedVariant);
+              setLiveOverlay({ result: data, blob, candidateIdx: 0 });
+            }
+          } else {
+            // Allow retry on same card if user shifts lighting slightly
+            setAutoStatus("aiming");
+          }
+        } finally {
+          autoScanBusyRef.current = false;
+        }
+      }
+    }, 300);
+
+    return () => clearInterval(timer);
+  }, [
+    scanMode,
+    autoScanEnabled,
+    cameraReady,
+    previewUrl,
+    liveOverlay,
+    turboAutoAdd,
+    variant,
+    sampleGuideGrayscale,
+    captureLiveVideoCrop,
+    addCandidateToCollection,
+  ]);
+
+  const compressUploadedImage = (
+    img: HTMLImageElement,
+    maxDim: number
+  ): Promise<Blob | null> => {
     return new Promise((resolve) => {
-      const maxDim = 1200;
-      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const scale = Math.min(
+        1,
+        maxDim / Math.max(img.naturalWidth, img.naturalHeight)
+      );
       const w = Math.max(1, Math.round(img.naturalWidth * scale));
       const h = Math.max(1, Math.round(img.naturalHeight * scale));
       const canvas = document.createElement("canvas");
@@ -194,97 +581,396 @@ export default function ScannerPage() {
     });
   };
 
-  const submitScan = async (blob: Blob, useAiFallback: boolean) => {
+  const submitSingleScan = async (
+    blob: Blob,
+    useAiFallback: boolean,
+    opts?: { intoOverlay?: boolean; skipAutoCrop?: boolean }
+  ) => {
     setScanning(true);
     try {
       const form = new FormData();
       form.append("image", blob, "card-scan.jpg");
       form.append("useAiFallback", String(useAiFallback));
+      if (opts?.skipAutoCrop) form.append("skipAutoCrop", "true");
 
       const res = await fetch("/api/scan", { method: "POST", body: form });
       if (res.status === 401) {
         window.location.href = "/login";
         return;
       }
-      const data = await res.json();
+      const data: ScanResponse = await res.json();
       if (res.ok) {
-        setResult(data);
         if (data.suggestedVariant) setVariant(data.suggestedVariant);
+        if (opts?.intoOverlay) {
+          setLiveOverlay({ result: data, blob, candidateIdx: 0 });
+        } else {
+          setResult(data);
+        }
       }
     } finally {
       setScanning(false);
     }
   };
 
-  const handleLiveCapture = async () => {
+  const handleManualSingleCapture = async () => {
     if (previewUrl) {
       resetForNextScan();
       return;
     }
-    const blob = await captureLiveVideoCrop();
+    const blob = await captureLiveVideoCrop(630, 880);
     if (!blob) return;
     setLastBlob(blob);
     setPreviewUrl(URL.createObjectURL(blob));
-    await submitScan(blob, false);
+    await submitSingleScan(blob, false, { skipAutoCrop: true });
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSingleFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = async () => {
-      const blob = await compressUploadedImage(img);
+      const blob = await compressUploadedImage(img, 1200);
       URL.revokeObjectURL(url);
       if (!blob) return;
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setLastBlob(blob);
       setPreviewUrl(URL.createObjectURL(blob));
-      await submitScan(blob, false);
+      await submitSingleScan(blob, false);
     };
     img.src = url;
     e.target.value = "";
   };
 
-  const confirmAdd = async (candidate: ScanCandidate) => {
-    const res = await fetch("/api/collection", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cardId: candidate.cardId,
-        variant,
-        condition: "NM",
-        isGraded,
-        gradingCompany: isGraded ? gradingCompany : null,
-        gradeValue: isGraded ? gradeValue : null,
-        quantity: parsedQuantity,
-      }),
-    });
-    if (res.ok) {
-      setSessionLog((prev) => [
-        `${parsedQuantity}× ${candidate.name} (${candidate.setName} #${candidate.localId})${isGraded ? ` [${gradingCompany} ${gradeValue}]` : ` [${variant}]`}`,
-        ...prev,
-      ]);
-      setQuantityInput("1");
-      resetForNextScan();
+  // --- Binder Page Scanner Handlers ---
+  const submitBinderScan = async (blob: Blob) => {
+    setBinderScanning(true);
+    setBinderMsg(null);
+    try {
+      const form = new FormData();
+      form.append("image", blob, "binder-page.jpg");
+      form.append("layout", binderLayout);
+
+      const res = await fetch("/api/scan/binder", {
+        method: "POST",
+        body: form,
+      });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setBinderMsg(data.error ?? "Failed to scan binder page.");
+        return;
+      }
+      playScanChime();
+      setBinderSummary({
+        layoutLabel: data.layoutLabel,
+        totalSlots: data.totalSlots,
+        detectedCount: data.detectedCount,
+        emptyCount: data.emptyCount,
+      });
+      setBinderSlots(
+        (data.slots ?? []).map(
+          (s: Omit<BinderSlot, "included" | "selectedCandidateIdx" | "quantity" | "variant">) => ({
+            ...s,
+            included: !s.isEmpty && s.candidates.length > 0,
+            selectedCandidateIdx: 0,
+            quantity: 1,
+            variant: "normal",
+          })
+        )
+      );
+    } finally {
+      setBinderScanning(false);
     }
   };
 
+  const handleBinderCapture = async () => {
+    const meta = LAYOUT_META[binderLayout];
+    const targetW = meta.cols * 360;
+    const targetH = meta.rows * 500;
+    const blob = await captureLiveVideoCrop(targetW, targetH);
+    if (!blob) return;
+    await submitBinderScan(blob);
+  };
+
+  const handleBinderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = async () => {
+      const blob = await compressUploadedImage(img, 1800);
+      URL.revokeObjectURL(url);
+      if (!blob) return;
+      await submitBinderScan(blob);
+    };
+    img.src = url;
+    e.target.value = "";
+  };
+
+  const rescueBinderSlotWithAi = async (slotIndex: number) => {
+    const slot = binderSlots.find((s) => s.slotIndex === slotIndex);
+    if (!slot) return;
+    setBinderSlots((prev) =>
+      prev.map((s) =>
+        s.slotIndex === slotIndex
+          ? { ...s, rescuingAi: true, aiNote: null }
+          : s
+      )
+    );
+    try {
+      const blob = await dataUrlToBlob(slot.previewDataUrl);
+      const form = new FormData();
+      form.append("image", blob, `pocket-${slotIndex + 1}.jpg`);
+      form.append("useAiFallback", "true");
+      form.append("skipAutoCrop", "true");
+      const res = await fetch("/api/scan", { method: "POST", body: form });
+      const data: ScanResponse = await res.json();
+      if (res.ok && data.candidates?.length > 0) {
+        setBinderSlots((prev) =>
+          prev.map((s) =>
+            s.slotIndex === slotIndex
+              ? {
+                  ...s,
+                  candidates: data.candidates.slice(0, 3),
+                  selectedCandidateIdx: 0,
+                  included: true,
+                  topConfidence: data.candidates[0].confidence,
+                  rescuingAi: false,
+                  aiNote: data.aiSummary?.name
+                    ? `AI read: ${data.aiSummary.name}`
+                    : data.aiNotice,
+                }
+              : s
+          )
+        );
+      } else {
+        setBinderSlots((prev) =>
+          prev.map((s) =>
+            s.slotIndex === slotIndex
+              ? {
+                  ...s,
+                  rescuingAi: false,
+                  aiNote: data.aiNotice ?? "No strong AI match for this pocket.",
+                }
+              : s
+          )
+        );
+      }
+    } catch {
+      setBinderSlots((prev) =>
+        prev.map((s) =>
+          s.slotIndex === slotIndex
+            ? { ...s, rescuingAi: false, aiNote: "AI request failed." }
+            : s
+        )
+      );
+    }
+  };
+
+  const addAllBinderSlots = async () => {
+    const selected = binderSlots.filter(
+      (s) => s.included && s.candidates[s.selectedCandidateIdx]
+    );
+    if (selected.length === 0) return;
+
+    setBinderSaving(true);
+    setBinderMsg(null);
+    try {
+      const items = selected.map((s) => ({
+        cardId: s.candidates[s.selectedCandidateIdx].cardId,
+        variant: s.variant,
+        condition: "NM" as const,
+        isGraded: false,
+        excludeFromDecks: collectorOnly,
+        customCollectionId: selectedCustomColId || null,
+        quantity: s.quantity,
+      }));
+      const res = await fetch("/api/collection/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        playScanChime();
+        const totalCopies = items.reduce((sum, i) => sum + i.quantity, 0);
+        setSessionLog((prev) => [
+          `Binder Page: added ${totalCopies} cards across ${data.imported ?? items.length} pockets`,
+          ...prev,
+        ]);
+        setBinderMsg(
+          `Added ${totalCopies} cards (${items.length} pockets) to your collection!`
+        );
+        setBinderSlots([]);
+        setBinderSummary(null);
+      } else {
+        setBinderMsg(data.error ?? "Failed to save binder page.");
+      }
+    } finally {
+      setBinderSaving(false);
+    }
+  };
+
+  const activeLayoutMeta = LAYOUT_META[binderLayout];
+  const overlayCandidate =
+    liveOverlay?.result.candidates[liveOverlay.candidateIdx] ?? null;
+
   return (
-    <div className="space-y-5 max-w-2xl mx-auto">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <Camera className="w-6 h-6" style={{ color: "var(--accent)" }} />
-          <span>Local-First Card Scanner</span>
-        </h1>
-        <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
-          Matches cards locally on your server first (auto-crop + visual fingerprints + dual-polarity OCR = 0 AI credits). Optional AI Vision fallback is available for glare/holos.
-        </p>
+    <div className="space-y-4 max-w-2xl mx-auto pb-20">
+      {/* Header + Single Card / Binder Page Toggle */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Camera className="w-6 h-6" style={{ color: "var(--accent)" }} />
+            <span>Card Scanner</span>
+          </h1>
+          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+            Offline-first visual fingerprints + OCR (0 AI credits). Use Live Auto-Scan for barcode-style scanning or toggle Binder Page mode.
+          </p>
+        </div>
+
+        <div
+          className="inline-flex rounded-xl p-1 border"
+          style={{ backgroundColor: "var(--surface)" }}
+          role="group"
+          aria-label="Scanner Mode"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setScanMode("single");
+              setBinderSlots([]);
+              setBinderSummary(null);
+            }}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor:
+                scanMode === "single" ? "var(--accent)" : "transparent",
+              color:
+                scanMode === "single" ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            <ScanLine className="w-3.5 h-3.5" />
+            <span>Single Card</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScanMode("binder");
+              setAutoScanEnabled(false);
+              setLiveOverlay(null);
+              resetForNextScan();
+            }}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor:
+                scanMode === "binder" ? "var(--accent)" : "transparent",
+              color:
+                scanMode === "binder" ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            <Grid3X3 className="w-3.5 h-3.5" />
+            <span>Binder Page</span>
+          </button>
+        </div>
       </div>
+
+      {/* Undoable Quick-Add Toast */}
+      {undoToast && (
+        <div
+          className="card-surface p-3 flex items-center justify-between gap-2 text-xs border"
+          style={{
+            backgroundColor: "rgba(16,185,129,0.14)",
+            borderColor: "var(--success)",
+          }}
+        >
+          <span className="font-semibold truncate" style={{ color: "var(--success)" }}>
+            Added: {undoToast.label}
+          </span>
+          <button
+            type="button"
+            onClick={undoLastAdd}
+            className="btn-secondary text-[11px] px-2.5 py-1 inline-flex items-center gap-1 shrink-0"
+          >
+            <Undo2 className="w-3 h-3" />
+            <span>Undo</span>
+          </button>
+        </div>
+      )}
+
+      {/* Mode Controls Bar */}
+      {scanMode === "single" ? (
+        <div className="card-surface p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer font-semibold">
+            <input
+              type="checkbox"
+              checked={autoScanEnabled}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoScanEnabled(next);
+                lastScannedSampleRef.current = null;
+                steadyTicksRef.current = 0;
+                if (next && previewUrl) resetForNextScan();
+              }}
+              className="w-4 h-4 accent-current"
+            />
+            <Zap
+              className="w-4 h-4"
+              style={{
+                color: autoScanEnabled ? "var(--success)" : "var(--text-muted)",
+              }}
+            />
+            <span>Continuous Auto-Scan (Barcode Mode)</span>
+          </label>
+
+          {autoScanEnabled && (
+            <label className="flex items-center gap-1.5 cursor-pointer text-[11px] opacity-90">
+              <input
+                type="checkbox"
+                checked={turboAutoAdd}
+                onChange={(e) => setTurboAutoAdd(e.target.checked)}
+                className="w-3.5 h-3.5 accent-current"
+              />
+              <span>Hands-Free Auto-Add (≥85%)</span>
+            </label>
+          )}
+        </div>
+      ) : (
+        <div className="card-surface p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold">Binder Sheet Layout:</span>
+          <div className="flex flex-wrap gap-1.5">
+            {(["3x3", "2x2", "3x4"] as BinderLayoutId[]).map((lid) => (
+              <button
+                key={lid}
+                type="button"
+                onClick={() => setBinderLayout(lid)}
+                className="px-2.5 py-1 rounded-lg border font-semibold"
+                style={
+                  binderLayout === lid
+                    ? {
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                        borderColor: "var(--accent)",
+                      }
+                    : { backgroundColor: "var(--surface-2)" }
+                }
+              >
+                {LAYOUT_META[lid].label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Camera Viewfinder — <video> stays permanently mounted so rescanning NEVER goes black */}
       <div className="card-surface overflow-hidden">
-        <div className="relative aspect-[3/4] max-h-[58dvh] w-full bg-black flex items-center justify-center overflow-hidden">
+        <div className="relative aspect-[3/4] max-h-[62dvh] w-full bg-black flex items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
             playsInline
@@ -293,22 +979,63 @@ export default function ScannerPage() {
             className="w-full h-full object-cover"
           />
 
-          {/* Card Alignment Guide (63:88 ratio) */}
+          {/* Single-Card Alignment Guide OR Binder Page Grid Guide */}
           {!previewUrl && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5">
-              <div
-                ref={guideRef}
-                className="aspect-[63/88] h-[84%] max-w-[84%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-end justify-center pb-3"
-                style={{ borderColor: "var(--accent)" }}
-              >
-                <span className="text-[11px] font-semibold bg-black/75 text-white px-2.5 py-1 rounded-full">
-                  Fill this frame with the card
-                </span>
-              </div>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+              {scanMode === "single" ? (
+                <div
+                  ref={guideRef}
+                  className="aspect-[63/88] h-[84%] max-w-[84%] rounded-2xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] flex items-start justify-center pt-3 transition-colors"
+                  style={{
+                    borderColor:
+                      autoStatus === "matched"
+                        ? "var(--success)"
+                        : autoStatus === "steady" || autoStatus === "scanning"
+                          ? "#facc15"
+                          : "var(--accent)",
+                  }}
+                >
+                  <span className="text-[11px] font-semibold bg-black/75 text-white px-2.5 py-1 rounded-full">
+                    {autoScanEnabled
+                      ? autoStatus === "scanning"
+                        ? "Matching card..."
+                        : autoStatus === "steady"
+                          ? "Hold steady..."
+                          : autoStatus === "matched"
+                            ? "Matched!"
+                            : "Auto-Scan ON · Hold card in frame"
+                      : "Fill this frame with the card"}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  ref={guideRef}
+                  className={`${activeLayoutMeta.aspect} h-[88%] max-w-[92%] rounded-xl border-2 border-dashed shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] grid overflow-hidden`}
+                  style={{
+                    borderColor: "var(--accent)",
+                    gridTemplateColumns: `repeat(${activeLayoutMeta.cols}, minmax(0, 1fr))`,
+                    gridTemplateRows: `repeat(${activeLayoutMeta.rows}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {Array.from(
+                    { length: activeLayoutMeta.rows * activeLayoutMeta.cols },
+                    (_, idx) => (
+                      <div
+                        key={idx}
+                        className="border border-white/45 border-dashed flex items-center justify-center"
+                      >
+                        <span className="text-[10px] font-bold bg-black/55 text-white/90 px-1.5 py-0.5 rounded">
+                          {idx + 1}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Captured Preview Overlay (sits above live <video> without unmounting it) */}
+          {/* Captured Preview Overlay (manual single-shot mode) */}
           {previewUrl && (
             <div className="absolute inset-0 bg-black flex items-center justify-center">
               <img
@@ -318,8 +1045,165 @@ export default function ScannerPage() {
               />
             </div>
           )}
+
+          {/* LIVE AUTO-SCAN FLOATING OVERLAY HUD (camera stays live behind it!) */}
+          {scanMode === "single" && liveOverlay && overlayCandidate && (
+            <div
+              className="absolute inset-x-2.5 bottom-2.5 z-20 rounded-2xl border p-3 shadow-2xl space-y-2.5 backdrop-blur-md"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--surface) 94%, transparent)",
+                borderColor: "var(--success)",
+              }}
+            >
+              <div className="flex items-start gap-2.5">
+                <img
+                  src={overlayCandidate.thumbUrl}
+                  alt={overlayCandidate.name}
+                  className="w-14 aspect-[245/342] rounded-lg object-cover shrink-0 shadow"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className="text-[10px] font-extrabold px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: "rgba(16,185,129,0.2)",
+                        color: "var(--success)",
+                      }}
+                    >
+                      {overlayCandidate.confidence}% · {overlayCandidate.matchReason}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveOverlay(null);
+                        setAutoStatus("aiming");
+                      }}
+                      className="p-1 rounded-lg opacity-70 hover:opacity-100"
+                      aria-label="Dismiss match"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="font-bold text-sm truncate">
+                    {overlayCandidate.name}
+                  </div>
+                  <div className="text-[11px] opacity-75 truncate">
+                    {overlayCandidate.setName} · #{overlayCandidate.localId}
+                    {overlayCandidate.avgGbp !== null &&
+                    overlayCandidate.avgGbp !== undefined
+                      ? ` · ${formatGbp(overlayCandidate.avgGbp)}`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Variant + Qty Stepper right in overlay */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex gap-1">
+                  {(["normal", "reverse", "holo"] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setVariant(v)}
+                      className="px-2 py-1 rounded-lg text-[11px] font-semibold capitalize border"
+                      style={
+                        variant === v
+                          ? {
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                              borderColor: "var(--accent)",
+                            }
+                          : { backgroundColor: "var(--surface-2)" }
+                      }
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuantityInput(String(Math.max(1, parsedQuantity - 1)))
+                    }
+                    className="w-7 h-7 rounded-lg border flex items-center justify-center"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                    aria-label="Decrease quantity"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-7 text-center font-bold">
+                    {parsedQuantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuantityInput(String(Math.min(99, parsedQuantity + 1)))
+                    }
+                    className="w-7 h-7 rounded-lg border flex items-center justify-center"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                    aria-label="Increase quantity"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    addCandidateToCollection(overlayCandidate, { keepLive: true })
+                  }
+                  className="btn-primary flex-1 text-xs py-2 inline-flex items-center justify-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Add {parsedQuantity}× &amp; Scan Next</span>
+                </button>
+                {liveOverlay.result.candidates.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLiveOverlay((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              candidateIdx:
+                                (prev.candidateIdx + 1) %
+                                prev.result.candidates.length,
+                            }
+                          : null
+                      )
+                    }
+                    className="btn-secondary text-[11px] px-2.5 py-2 shrink-0"
+                    title="Cycle to next candidate match"
+                  >
+                    Next ({liveOverlay.candidateIdx + 1}/
+                    {liveOverlay.result.candidates.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() =>
+                    submitSingleScan(liveOverlay.blob, true, {
+                      intoOverlay: true,
+                      skipAutoCrop: true,
+                    })
+                  }
+                  className="btn-secondary text-[11px] px-2.5 py-2 shrink-0 inline-flex items-center gap-1"
+                  title="Use AI Vision for glare/holo"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>AI</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
+        {/* Camera Action Buttons */}
         <div className="p-4 space-y-3">
           {cameraError && (
             <p className="text-xs" style={{ color: "var(--warning)" }}>
@@ -327,44 +1211,375 @@ export default function ScannerPage() {
             </p>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {previewUrl ? (
+          {scanMode === "single" ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              {previewUrl ? (
+                <button
+                  onClick={resetForNextScan}
+                  disabled={scanning}
+                  className="btn-primary flex items-center justify-center gap-2 text-sm"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Scan Next / Retake</span>
+                </button>
+              ) : (
+                <button
+                  onClick={handleManualSingleCapture}
+                  disabled={!cameraReady || scanning}
+                  className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>{scanning ? "Matching..." : "Scan Card"}</span>
+                </button>
+              )}
+
+              <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
+                <Upload className="w-4 h-4" />
+                <span>Photo / Upload</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleSingleFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
               <button
-                onClick={resetForNextScan}
-                disabled={scanning}
-                className="btn-primary flex items-center justify-center gap-2 text-sm"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Scan Next / Retake</span>
-              </button>
-            ) : (
-              <button
-                onClick={handleLiveCapture}
-                disabled={!cameraReady || scanning}
+                onClick={handleBinderCapture}
+                disabled={!cameraReady || binderScanning}
                 className="btn-primary flex items-center justify-center gap-2 text-sm disabled:opacity-45"
               >
-                <Camera className="w-4 h-4" />
-                <span>{scanning ? "Matching..." : "Scan Card"}</span>
+                <Grid3X3 className="w-4 h-4" />
+                <span>
+                  {binderScanning
+                    ? "Slicing & Matching..."
+                    : `Capture ${activeLayoutMeta.label.split(" ")[0]}`}
+                </span>
               </button>
-            )}
 
-            <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
-              <Upload className="w-4 h-4" />
-              <span>Photo / Upload</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
-          </div>
+              <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
+                <Upload className="w-4 h-4" />
+                <span>Upload Binder Photo</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleBinderUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Optional destination Custom Collection + Collector-Only toggle */}
+          {customCollections.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs pt-1 border-t">
+              <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                <FolderHeart className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                <select
+                  value={selectedCustomColId}
+                  onChange={(e) => setSelectedCustomColId(e.target.value)}
+                  className="input-field text-xs py-1.5"
+                >
+                  <option value="">Save to: Main Binder Only</option>
+                  {customCollections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Also assign to: {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={collectorOnly}
+                  onChange={(e) => setCollectorOnly(e.target.checked)}
+                  className="w-3.5 h-3.5"
+                />
+                <Lock className="w-3 h-3" />
+                <span>Collector Only</span>
+              </label>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Scan Confirmation Sheet */}
-      {result && (
+      {/* BINDER PAGE REVIEW GRID */}
+      {scanMode === "binder" && binderMsg && (
+        <div
+          className="card-surface p-3 text-xs font-semibold"
+          style={{ color: "var(--success)" }}
+        >
+          {binderMsg}
+        </div>
+      )}
+
+      {scanMode === "binder" && binderSummary && binderSlots.length > 0 && (
+        <div className="card-surface p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">
+                {binderSummary.layoutLabel} Page Review
+              </h2>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Matched {binderSummary.detectedCount} pockets ·{" "}
+                {binderSummary.emptyCount} empty skipped · 0 AI credits used
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setBinderSlots([]);
+                setBinderSummary(null);
+              }}
+              className="btn-secondary text-xs px-3 py-1.5 inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear Page</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {binderSlots.map((slot) => {
+              if (slot.isEmpty) {
+                return (
+                  <div
+                    key={slot.slotIndex}
+                    className="p-2.5 rounded-xl border text-xs opacity-55 flex items-center gap-2.5"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                  >
+                    <img
+                      src={slot.previewDataUrl}
+                      alt={`Pocket ${slot.slotIndex + 1}`}
+                      className="w-10 aspect-[245/342] rounded object-cover"
+                    />
+                    <span>Pocket #{slot.slotIndex + 1} — Empty sleeve skipped</span>
+                  </div>
+                );
+              }
+
+              const activeCand = slot.candidates[slot.selectedCandidateIdx];
+
+              return (
+                <div
+                  key={slot.slotIndex}
+                  className="p-3 rounded-xl border space-y-2.5"
+                  style={{
+                    backgroundColor: "var(--surface-2)",
+                    borderColor: slot.included ? "var(--accent)" : undefined,
+                  }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={slot.included}
+                      disabled={!activeCand}
+                      onChange={(e) =>
+                        setBinderSlots((prev) =>
+                          prev.map((s) =>
+                            s.slotIndex === slot.slotIndex
+                              ? { ...s, included: e.target.checked }
+                              : s
+                          )
+                        )
+                      }
+                      className="w-4 h-4 mt-1 shrink-0"
+                    />
+                    <img
+                      src={slot.previewDataUrl}
+                      alt={`Pocket ${slot.slotIndex + 1}`}
+                      className="w-11 aspect-[245/342] rounded object-cover shrink-0 border"
+                      title="Your binder pocket crop"
+                    />
+                    {activeCand ? (
+                      <img
+                        src={activeCand.thumbUrl}
+                        alt={activeCand.name}
+                        className="w-11 aspect-[245/342] rounded object-cover shrink-0 shadow"
+                        title="Matched UK card"
+                      />
+                    ) : (
+                      <div className="w-11 aspect-[245/342] rounded bg-black/30 flex items-center justify-center text-[10px] opacity-60 shrink-0">
+                        ?
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold opacity-70">
+                          Pocket #{slot.slotIndex + 1}
+                        </span>
+                        {activeCand && (
+                          <span
+                            className="text-[10px] font-extrabold"
+                            style={{
+                              color:
+                                activeCand.confidence >= 75
+                                  ? "var(--success)"
+                                  : "#f59e0b",
+                            }}
+                          >
+                            {activeCand.confidence}%
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold truncate">
+                        {activeCand ? activeCand.name : "No strong local match"}
+                      </div>
+                      <div className="text-[10px] opacity-70 truncate">
+                        {activeCand
+                          ? `${activeCand.setName} · #${activeCand.localId}`
+                          : "Glare? Tap AI Vision below"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {slot.candidates.length > 1 && (
+                    <select
+                      value={slot.selectedCandidateIdx}
+                      onChange={(e) =>
+                        setBinderSlots((prev) =>
+                          prev.map((s) =>
+                            s.slotIndex === slot.slotIndex
+                              ? {
+                                  ...s,
+                                  selectedCandidateIdx: Number(e.target.value),
+                                }
+                              : s
+                          )
+                        )
+                      }
+                      className="input-field text-[11px] py-1"
+                    >
+                      {slot.candidates.map((c, idx) => (
+                        <option key={c.cardId} value={idx}>
+                          {c.name} ({c.setName} #{c.localId} · {c.confidence}%)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                    <select
+                      value={slot.variant}
+                      onChange={(e) =>
+                        setBinderSlots((prev) =>
+                          prev.map((s) =>
+                            s.slotIndex === slot.slotIndex
+                              ? {
+                                  ...s,
+                                  variant: e.target.value as BinderSlot["variant"],
+                                }
+                              : s
+                          )
+                        )
+                      }
+                      className="input-field text-[11px] py-1 w-24"
+                    >
+                      <option value="normal">Normal</option>
+                      <option value="reverse">Reverse</option>
+                      <option value="holo">Holo</option>
+                      <option value="promo">Promo</option>
+                      <option value="firstEdition">1st Ed</option>
+                    </select>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBinderSlots((prev) =>
+                            prev.map((s) =>
+                              s.slotIndex === slot.slotIndex
+                                ? { ...s, quantity: Math.max(1, s.quantity - 1) }
+                                : s
+                            )
+                          )
+                        }
+                        className="w-6 h-6 rounded border flex items-center justify-center"
+                        style={{ backgroundColor: "var(--surface)" }}
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="w-5 text-center font-bold">
+                        {slot.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBinderSlots((prev) =>
+                            prev.map((s) =>
+                              s.slotIndex === slot.slotIndex
+                                ? { ...s, quantity: Math.min(99, s.quantity + 1) }
+                                : s
+                            )
+                          )
+                        }
+                        className="w-6 h-6 rounded border flex items-center justify-center"
+                        style={{ backgroundColor: "var(--surface)" }}
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={slot.rescuingAi}
+                      onClick={() => rescueBinderSlotWithAi(slot.slotIndex)}
+                      className="btn-secondary text-[10px] px-2 py-1 inline-flex items-center gap-1"
+                      title="Use AI Vision on just this pocket"
+                    >
+                      {slot.rescuingAi ? (
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>AI Rescue</span>
+                    </button>
+                  </div>
+
+                  {slot.aiNote && (
+                    <div
+                      className="text-[10px]"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {slot.aiNote}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={
+              binderSaving ||
+              binderSlots.filter(
+                (s) => s.included && s.candidates[s.selectedCandidateIdx]
+              ).length === 0
+            }
+            onClick={addAllBinderSlots}
+            className="btn-primary w-full py-2.5 text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-45"
+          >
+            <Check className="w-4 h-4" />
+            <span>
+              {binderSaving
+                ? "Adding Page to Collection..."
+                : `Add All ${
+                    binderSlots.filter(
+                      (s) => s.included && s.candidates[s.selectedCandidateIdx]
+                    ).length
+                  } Selected Pockets to Collection`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* MANUAL SINGLE-SHOT CONFIRMATION SHEET */}
+      {scanMode === "single" && result && (
         <div className="card-surface p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span
@@ -393,7 +1608,7 @@ export default function ScannerPage() {
 
             {lastBlob && result.tier === "local" && (
               <button
-                onClick={() => submitScan(lastBlob, true)}
+                onClick={() => submitSingleScan(lastBlob, true)}
                 disabled={scanning}
                 className="btn-secondary text-xs px-3 py-1.5 inline-flex items-center gap-1.5"
               >
@@ -403,14 +1618,18 @@ export default function ScannerPage() {
             )}
           </div>
 
-          {(result.ocrSummary.name || result.ocrSummary.hp || result.ocrSummary.number) && (
+          {(result.ocrSummary.name ||
+            result.ocrSummary.hp ||
+            result.ocrSummary.number) && (
             <div className="text-[11px] opacity-75">
               Local OCR read:{" "}
               <strong>
                 {[
                   result.ocrSummary.name,
                   result.ocrSummary.hp ? `HP ${result.ocrSummary.hp}` : null,
-                  result.ocrSummary.number ? `#${result.ocrSummary.number}` : null,
+                  result.ocrSummary.number
+                    ? `#${result.ocrSummary.number}`
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -422,10 +1641,7 @@ export default function ScannerPage() {
             (result.aiSummary.name ||
               result.aiSummary.number ||
               result.aiSummary.hp) && (
-              <div
-                className="text-[11px]"
-                style={{ color: "var(--accent)" }}
-              >
+              <div className="text-[11px]" style={{ color: "var(--accent)" }}>
                 {result.aiSummary.provider} Vision read:{" "}
                 <strong>
                   {[
@@ -519,9 +1735,11 @@ export default function ScannerPage() {
 
           {result.candidates.length === 0 ? (
             <div className="text-center py-4 space-y-2">
-              <p className="text-sm font-semibold">No strong local match found</p>
+              <p className="text-sm font-semibold">
+                No strong local match found
+              </p>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Make sure visual fingerprints have finished syncing (Settings → Server Admin), fill the dashed frame with the card, or tap &ldquo;Try AI Vision&rdquo;.
+                Fill the dashed frame with the card or tap &ldquo;Try AI Vision&rdquo;.
               </p>
             </div>
           ) : (
@@ -532,7 +1750,7 @@ export default function ScannerPage() {
               {result.candidates.map((cand) => (
                 <button
                   key={cand.cardId}
-                  onClick={() => confirmAdd(cand)}
+                  onClick={() => addCandidateToCollection(cand)}
                   className="w-full p-2.5 rounded-xl border flex items-center gap-3 text-left hover:opacity-90 transition-opacity"
                   style={{ backgroundColor: "var(--surface-2)" }}
                 >
@@ -548,6 +1766,9 @@ export default function ScannerPage() {
                       style={{ color: "var(--text-muted)" }}
                     >
                       {cand.setName} · #{cand.localId} · {cand.matchReason}
+                      {cand.avgGbp !== null && cand.avgGbp !== undefined
+                        ? ` · ${formatGbp(cand.avgGbp)}`
+                        : ""}
                     </div>
                   </div>
                   <div className="text-right shrink-0 space-y-1">
@@ -583,7 +1804,8 @@ export default function ScannerPage() {
             >
               <Search className="w-3.5 h-3.5" />
               <span>
-                Search {result.searchPrefill ? `"${result.searchPrefill}"` : "Catalog"}
+                Search{" "}
+                {result.searchPrefill ? `"${result.searchPrefill}"` : "Catalog"}
               </span>
             </Link>
           </div>
