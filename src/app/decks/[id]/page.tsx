@@ -1017,6 +1017,7 @@ export default function DeckDetailPage({
           supertype: c.supertype,
           subtypes: c.subtypes,
           evolvesFrom: c.evolvesFrom,
+          roleTags: c.roleTags,
           quantity: c.quantity,
           thumbUrl: c.thumbUrl,
         }))}

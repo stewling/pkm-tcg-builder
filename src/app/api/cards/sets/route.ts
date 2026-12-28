@@ -4,11 +4,13 @@ import { db } from "@/db";
 import { cards, cardSets, collectionItems } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { toSetAssetUrl } from "@/lib/media-cache";
+import { round2 } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Lists all UK/English sets along with per-user Standard Set and Master Set completion counts.
+ * Lists all UK/English sets along with per-user Standard Set and Master Set completion counts,
+ * total set market value (GBP), and estimated UK GBP cost to finish missing cards.
  */
 export async function GET() {
   const user = await getCurrentUser();
@@ -18,11 +20,13 @@ export async function GET() {
     .from(cardSets)
     .orderBy(desc(cardSets.releaseDate), desc(cardSets.id));
 
-  // Count distinct Master Set slots (each enabled variant per card) per set
+  // Count distinct Standard cards, Master Set slots, and total UK GBP avg value per set
   const masterTotalsRows = await db
     .select({
       setId: cards.setId,
       cardCount: sql<number>`count(*)::int`,
+      pricedCardCount: sql<number>`count(*) filter (where ${cards.priceAvgPence} IS NOT NULL)::int`,
+      setValuePence: sql<number>`coalesce(sum(${cards.priceAvgPence}), 0)::int`,
       masterSlots: sql<number>`coalesce(sum(
         GREATEST(1,
           (CASE WHEN (${cards.variants}->>'normal')::boolean IS TRUE THEN 1 ELSE 0 END) +
@@ -40,7 +44,12 @@ export async function GET() {
 
   const ownedProgress = new Map<
     string,
-    { standardOwned: number; masterOwned: number; totalQty: number }
+    {
+      standardOwned: number;
+      masterOwned: number;
+      totalQty: number;
+      ownedUniqueValuePence: number;
+    }
   >();
 
   if (user) {
@@ -56,11 +65,30 @@ export async function GET() {
       .where(eq(collectionItems.userId, user.id))
       .groupBy(cards.setId);
 
+    // Compute unique owned card value per set (for accurate missing-cost-to-complete calculation)
+    const ownedValueRows = await db.execute<{
+      set_id: string;
+      owned_pence: number;
+    }>(sql`
+      SELECT c.set_id, COALESCE(SUM(c.price_avg_pence), 0)::int AS owned_pence
+      FROM cards c
+      WHERE EXISTS (
+        SELECT 1 FROM collection_items ci
+        WHERE ci.user_id = ${user.id} AND ci.card_id = c.id AND ci.quantity > 0
+      )
+      GROUP BY c.set_id
+    `);
+    const ownedPenceMap = new Map<string, number>();
+    for (const r of ownedValueRows.rows) {
+      ownedPenceMap.set(r.set_id, Number(r.owned_pence) || 0);
+    }
+
     for (const row of userRows) {
       ownedProgress.set(row.setId, {
         standardOwned: row.standardOwned,
         masterOwned: row.masterOwned,
         totalQty: row.totalQty,
+        ownedUniqueValuePence: ownedPenceMap.get(row.setId) ?? 0,
       });
     }
   }
@@ -74,6 +102,11 @@ export async function GET() {
       const progress = ownedProgress.get(s.id);
       const standardTotal = totals?.cardCount || s.totalCount || s.officialCount;
       const masterTotal = totals?.masterSlots || standardTotal;
+      const setValuePence = totals?.setValuePence ?? 0;
+      const ownedUniquePence = progress?.ownedUniqueValuePence ?? 0;
+      const missingCostPence = Math.max(0, setValuePence - ownedUniquePence);
+      const hasPricing = (totals?.pricedCardCount ?? 0) > 0;
+
       return {
         ...s,
         logoSrc: toSetAssetUrl({
@@ -93,6 +126,9 @@ export async function GET() {
         standardOwned: progress?.standardOwned ?? 0,
         masterOwned: progress?.masterOwned ?? 0,
         totalQty: progress?.totalQty ?? 0,
+        setValueGbp: hasPricing ? round2(setValuePence / 100) : null,
+        ownedValueGbp: hasPricing ? round2(ownedUniquePence / 100) : null,
+        missingCostGbp: hasPricing ? round2(missingCostPence / 100) : null,
       };
     }),
   });

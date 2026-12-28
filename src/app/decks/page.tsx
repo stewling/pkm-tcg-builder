@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Dices,
   Layers,
+  Minus,
   Plus,
   Sparkles,
   Wand2,
@@ -73,7 +74,11 @@ export default function DecksPage() {
   // Generator form state
   const [format, setFormat] = useState<"unlimited" | "standard" | "expanded" | "glc">("unlimited");
   const [ownershipMode, setOwnershipMode] = useState<"owned_only" | "near_complete">("owned_only");
-  const [maxMissing, setMaxMissing] = useState(6);
+  const [maxMissingInput, setMaxMissingInput] = useState("6");
+  const parsedMaxMissing = Math.max(
+    1,
+    Math.min(20, Number.parseInt(maxMissingInput, 10) || 6)
+  );
   const [focusType, setFocusType] = useState("");
   const [focusPokemon, setFocusPokemon] = useState("");
   const [focusMove, setFocusMove] = useState("");
@@ -117,7 +122,7 @@ export default function DecksPage() {
           mode,
           format,
           ownershipMode,
-          maxMissingAllowed: maxMissing,
+          maxMissingAllowed: parsedMaxMissing,
           focusType: mode === "custom" ? focusType || undefined : undefined,
           focusPokemon: mode === "custom" ? focusPokemon || undefined : undefined,
           focusMoveOrMechanic: mode === "custom" ? focusMove || undefined : undefined,
@@ -234,17 +239,44 @@ export default function DecksPage() {
           </div>
           {ownershipMode === "near_complete" ? (
             <div>
-              <label className="text-xs font-semibold">Max Missing Cards</label>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={maxMissing}
-                onChange={(e) =>
-                  setMaxMissing(Math.max(1, Math.min(20, Number(e.target.value) || 6)))
-                }
-                className="input-field text-sm mt-1"
-              />
+              <label className="text-xs font-semibold">
+                Max Missing Cards (1–20)
+              </label>
+              <div className="flex items-center gap-1.5 mt-1">
+                <button
+                  type="button"
+                  aria-label="Decrease max missing cards"
+                  onClick={() =>
+                    setMaxMissingInput(String(Math.max(1, parsedMaxMissing - 1)))
+                  }
+                  className="btn-secondary px-3 py-2 shrink-0"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={maxMissingInput}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+                    setMaxMissingInput(digits);
+                  }}
+                  onBlur={() => setMaxMissingInput(String(parsedMaxMissing))}
+                  placeholder="1–20"
+                  className="input-field text-sm text-center font-semibold"
+                />
+                <button
+                  type="button"
+                  aria-label="Increase max missing cards"
+                  onClick={() =>
+                    setMaxMissingInput(String(Math.min(20, parsedMaxMissing + 1)))
+                  }
+                  className="btn-secondary px-3 py-2 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ) : (
             <div>

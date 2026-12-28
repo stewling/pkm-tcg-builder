@@ -14,6 +14,7 @@ import {
   Search,
   Star,
   Trash2,
+  TrendingUp,
   Unlock,
 } from "lucide-react";
 import {
@@ -73,6 +74,34 @@ interface CollectionItemRow {
   pricing?: CardPricing | null;
   unitPrice?: CardPriceRange | null;
   totalAvgGbp?: number | null;
+  paidUnitGbp?: number | null;
+  paidTotalGbp?: number | null;
+  gainLossGbp?: number | null;
+}
+
+interface ValueSnapshotPoint {
+  date: string;
+  avgGbp: number;
+  paidGbp: number;
+  totalCards: number;
+}
+
+interface TopValuableItem {
+  id: string;
+  cardId: string;
+  cardName: string;
+  setName: string;
+  localId: string;
+  variant: string;
+  isGraded: boolean;
+  gradingCompany: string | null;
+  gradeValue: string | null;
+  quantity: number;
+  unitAvgGbp: number;
+  totalAvgGbp: number;
+  paidUnitGbp: number | null;
+  gainLossGbp: number | null;
+  thumbUrl: string;
 }
 
 interface CustomCollectionRow {
@@ -112,6 +141,15 @@ export default function CollectionPage() {
     favoritesCount: number;
     uniqueCards: number;
     valuation?: ValuationSummary;
+    paidSummary?: {
+      totalPaidGbp: number;
+      trackedMarketGbp: number;
+      paidTrackedItems: number;
+      gainLossGbp: number | null;
+      gainLossPct: number | null;
+    };
+    valueHistory?: ValueSnapshotPoint[];
+    topValuableCards?: TopValuableItem[];
   }>({
     totalCards: 0,
     playableCards: 0,
@@ -146,6 +184,7 @@ export default function CollectionPage() {
   >("none");
   const [viewMode, setViewMode] = useState<"list" | "binder">("binder");
   const [inspectCard, setInspectCard] = useState<ExplorerCard | null>(null);
+  const [showTopValuable, setShowTopValuable] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const loadCollection = useCallback(async () => {
@@ -552,6 +591,63 @@ export default function CollectionPage() {
               {item.forTradeQty} For Trade
             </span>
           )}
+          {item.paidUnitGbp !== null && item.paidUnitGbp !== undefined ? (
+            <button
+              type="button"
+              onClick={() => {
+                const raw = window.prompt(
+                  `Update purchase price paid (£ GBP each) for ${item.cardName} (leave blank to clear):`,
+                  String(item.paidUnitGbp)
+                );
+                if (raw === null) return;
+                const trimmed = raw.trim();
+                if (!trimmed) {
+                  patchItem({ id: item.id, paidGbp: null });
+                  return;
+                }
+                const n = Number.parseFloat(trimmed);
+                if (Number.isFinite(n) && n >= 0) {
+                  patchItem({ id: item.id, paidGbp: Math.round(n * 100) / 100 });
+                }
+              }}
+              className="px-2 py-0.5 rounded-full font-semibold"
+              style={{
+                backgroundColor: "var(--surface-2)",
+                color:
+                  item.gainLossGbp !== null && item.gainLossGbp !== undefined
+                    ? item.gainLossGbp >= 0
+                      ? "var(--success)"
+                      : "var(--danger)"
+                    : "var(--text-muted)",
+              }}
+              title="Tap to edit purchase price paid"
+            >
+              Paid {formatGbp(item.paidUnitGbp)}
+              {item.gainLossGbp !== null && item.gainLossGbp !== undefined
+                ? ` (${item.gainLossGbp >= 0 ? "+" : ""}${formatGbp(item.gainLossGbp)})`
+                : ""}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                const raw = window.prompt(
+                  `Optional purchase price paid (£ GBP each) for ${item.cardName}:`,
+                  ""
+                );
+                if (raw === null || !raw.trim()) return;
+                const n = Number.parseFloat(raw.trim());
+                if (Number.isFinite(n) && n >= 0) {
+                  patchItem({ id: item.id, paidGbp: Math.round(n * 100) / 100 });
+                }
+              }}
+              className="px-2 py-0.5 rounded-full opacity-65 hover:opacity-100"
+              style={{ backgroundColor: "var(--surface-2)" }}
+              title="Log what you paid for this card or slab to track gain/loss"
+            >
+              + Paid £
+            </button>
+          )}
           {item.unitPrice?.avgGbp !== null &&
             item.unitPrice?.avgGbp !== undefined && (
               <span
@@ -846,6 +942,211 @@ export default function CollectionPage() {
             : undefined
         }
       />
+
+      {/* Portfolio Insights: Paid vs Market P/L, Value Over Time Sparkline & Top Valuable Cards */}
+      {(summary.paidSummary?.paidTrackedItems ||
+        (summary.valueHistory && summary.valueHistory.length > 0) ||
+        (summary.topValuableCards && summary.topValuableCards.length > 0)) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Paid vs Current UK Market Gain/Loss + Value History Sparkline */}
+          <div className="card-surface p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold flex items-center gap-1.5">
+                <TrendingUp
+                  className="w-4 h-4"
+                  style={{ color: "var(--accent)" }}
+                />
+                <span>Collection Value Trend &amp; Gain/Loss</span>
+              </div>
+              {summary.valueHistory && summary.valueHistory.length > 0 && (
+                <span className="text-[10px] opacity-70">
+                  {summary.valueHistory.length} snapshot
+                  {summary.valueHistory.length === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+
+            {summary.paidSummary && summary.paidSummary.paidTrackedItems > 0 ? (
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div
+                  className="p-2.5 rounded-xl"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div className="text-[10px] opacity-70">Total Paid</div>
+                  <div className="font-bold mt-0.5">
+                    {formatGbp(summary.paidSummary.totalPaidGbp)}
+                  </div>
+                </div>
+                <div
+                  className="p-2.5 rounded-xl"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div className="text-[10px] opacity-70">Market (Tracked)</div>
+                  <div className="font-bold mt-0.5">
+                    {formatGbp(summary.paidSummary.trackedMarketGbp)}
+                  </div>
+                </div>
+                <div
+                  className="p-2.5 rounded-xl"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div className="text-[10px] opacity-70">Gain / Loss</div>
+                  <div
+                    className="font-bold mt-0.5"
+                    style={{
+                      color:
+                        summary.paidSummary.gainLossGbp !== null
+                          ? summary.paidSummary.gainLossGbp >= 0
+                            ? "var(--success)"
+                            : "var(--danger)"
+                          : "var(--text)",
+                    }}
+                  >
+                    {summary.paidSummary.gainLossGbp !== null
+                      ? `${summary.paidSummary.gainLossGbp >= 0 ? "+" : ""}${formatGbp(summary.paidSummary.gainLossGbp)}${summary.paidSummary.gainLossPct !== null ? ` (${summary.paidSummary.gainLossPct >= 0 ? "+" : ""}${summary.paidSummary.gainLossPct}%)` : ""}`
+                      : "—"}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Tip: Log optional <strong>Paid £</strong> prices when adding cards/slabs (or tap <code>+ Paid £</code> in List View) to track Gain/Loss vs. UK market value.
+              </p>
+            )}
+
+            {summary.valueHistory && summary.valueHistory.length >= 2 && (() => {
+              const pts = summary.valueHistory!;
+              const vals = pts.map((p) => p.avgGbp);
+              const minV = Math.min(...vals);
+              const maxV = Math.max(...vals);
+              const span = Math.max(0.01, maxV - minV);
+              const W = 280;
+              const H = 56;
+              const coords = pts.map((p, i) => {
+                const x = (i / (pts.length - 1)) * (W - 12) + 6;
+                const y = H - 8 - ((p.avgGbp - minV) / span) * (H - 16);
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+              });
+              const first = pts[0];
+              const last = pts[pts.length - 1];
+              const delta = Math.round((last.avgGbp - first.avgGbp) * 100) / 100;
+              return (
+                <div
+                  className="p-2.5 rounded-xl space-y-1"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <svg
+                    viewBox={`0 0 ${W} ${H}`}
+                    className="w-full h-14 overflow-visible"
+                    aria-label="Collection value over time"
+                  >
+                    <polyline
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={coords.join(" ")}
+                    />
+                  </svg>
+                  <div className="flex items-center justify-between text-[10px] opacity-75">
+                    <span>
+                      {first.date}: {formatGbp(first.avgGbp)}
+                    </span>
+                    <span
+                      className="font-bold"
+                      style={{
+                        color: delta >= 0 ? "var(--success)" : "var(--danger)",
+                      }}
+                    >
+                      {delta >= 0 ? "+" : ""}
+                      {formatGbp(delta)}
+                    </span>
+                    <span>
+                      {last.date}: {formatGbp(last.avgGbp)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Top Valuable Cards & Slabs Spotlight */}
+          {summary.topValuableCards && summary.topValuableCards.length > 0 && (
+            <div className="card-surface p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold flex items-center gap-1.5">
+                  <Award className="w-4 h-4" style={{ color: "#eab308" }} />
+                  <span>Top Valuable Cards &amp; Slabs</span>
+                </div>
+                {summary.topValuableCards.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTopValuable((v) => !v)}
+                    className="text-[11px] font-semibold underline"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {showTopValuable
+                      ? "Show Top 4"
+                      : `Show All Top ${summary.topValuableCards.length}`}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                {(showTopValuable
+                  ? summary.topValuableCards
+                  : summary.topValuableCards.slice(0, 4)
+                ).map((tc, idx) => {
+                  const fullItem = items.find((i) => i.id === tc.id);
+                  return (
+                    <button
+                      key={tc.id}
+                      type="button"
+                      onClick={() => fullItem && openInspectModal(fullItem)}
+                      className="w-full p-2 rounded-xl flex items-center gap-2.5 text-left hover:opacity-85 transition-opacity"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <span className="text-[11px] font-extrabold opacity-60 w-4 text-center">
+                        {idx + 1}
+                      </span>
+                      <img
+                        src={tc.thumbUrl}
+                        alt={tc.cardName}
+                        className="w-7 aspect-[245/342] rounded object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold truncate">
+                          {tc.cardName}
+                          {tc.isGraded
+                            ? ` (${tc.gradingCompany} ${tc.gradeValue})`
+                            : ""}
+                        </div>
+                        <div className="text-[10px] opacity-70 truncate">
+                          {tc.setName} · #{tc.localId} · ×{tc.quantity}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div
+                          className="text-xs font-extrabold"
+                          style={{ color: "var(--success)" }}
+                        >
+                          {formatGbp(tc.unitAvgGbp)}
+                        </div>
+                        {tc.paidUnitGbp !== null && (
+                          <div className="text-[10px] opacity-70">
+                            Paid {formatGbp(tc.paidUnitGbp)}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Mode Switcher + Backup Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  Users,
 } from "lucide-react";
 import { THEME_OPTIONS, type ThemeId } from "@/lib/themes";
 import { useTheme } from "@/components/ThemeProvider";
@@ -47,6 +48,18 @@ interface InviteRow {
   maxUses: number;
   usesCount: number;
   expiresAt: string | null;
+}
+
+interface AdminUserRow {
+  id: string;
+  username: string;
+  email: string;
+  role: "admin" | "member";
+  createdAt: string;
+  totalCards: number;
+  uniqueCards: number;
+  decksCount: number;
+  wishlistCount: number;
 }
 
 interface ServerAiLimits {
@@ -127,16 +140,108 @@ export default function SettingsPage() {
   // Admin panels
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [inviteLabel, setInviteLabel] = useState("");
-  const [inviteMaxUses, setInviteMaxUses] = useState(5);
+  const [inviteMaxUsesInput, setInviteMaxUsesInput] = useState("5");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
+  const [tempPwBanner, setTempPwBanner] = useState<{
+    username: string;
+    tempPassword: string;
+  } | null>(null);
+  const [userMgmtMsg, setUserMgmtMsg] = useState<string | null>(null);
   const [adminUsage, setAdminUsage] = useState<AdminUsageData | null>(null);
   const [syncTriggering, setSyncTriggering] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [editLimitsOpen, setEditLimitsOpen] = useState(false);
-  const [limitDraft, setLimitDraft] = useState<ServerAiLimits | null>(null);
+  const [limitDraftStr, setLimitDraftStr] = useState<
+    Record<keyof ServerAiLimits, string> | null
+  >(null);
   const [savingLimits, setSavingLimits] = useState(false);
   const [limitsMsg, setLimitsMsg] = useState<string | null>(null);
   const [limitsError, setLimitsError] = useState<string | null>(null);
+
+  const limitsToDraftStr = (
+    l: ServerAiLimits
+  ): Record<keyof ServerAiLimits, string> => ({
+    userDailyScanLimit: String(l.userDailyScanLimit),
+    userDailyDeckLimit: String(l.userDailyDeckLimit),
+    userBurstScansPerMin: String(l.userBurstScansPerMin),
+    userBurstDecksPerMin: String(l.userBurstDecksPerMin),
+    globalDailyScanLimit: String(l.globalDailyScanLimit),
+    globalDailyDeckLimit: String(l.globalDailyDeckLimit),
+    globalMonthlyTokenBudget: String(l.globalMonthlyTokenBudget),
+  });
+
+  const refreshAdminUsers = async () => {
+    const r = await fetch("/api/admin/users");
+    if (r.ok) {
+      const d = await r.json();
+      if (d?.users) setAdminUsers(d.users);
+    }
+  };
+
+  const resetFriendPassword = async (target: AdminUserRow) => {
+    if (
+      !window.confirm(
+        `Reset password for "${target.username}"? This will sign them out and generate a one-time temporary password.`
+      )
+    ) {
+      return;
+    }
+    setUserMgmtMsg(null);
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reset_password", userId: target.id }),
+    });
+    const data = await res.json();
+    if (res.ok && data.tempPassword) {
+      setTempPwBanner({
+        username: data.username,
+        tempPassword: data.tempPassword,
+      });
+    } else {
+      setUserMgmtMsg(data.error ?? "Failed to reset password.");
+    }
+  };
+
+  const toggleUserRole = async (target: AdminUserRow) => {
+    const nextRole = target.role === "admin" ? "member" : "admin";
+    setUserMgmtMsg(null);
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: target.id, role: nextRole }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setUserMgmtMsg(`Updated ${target.username} to ${nextRole}.`);
+      await refreshAdminUsers();
+    } else {
+      setUserMgmtMsg(data.error ?? "Failed to update role.");
+    }
+  };
+
+  const deleteFriendAccount = async (target: AdminUserRow) => {
+    if (
+      !window.confirm(
+        `Permanently delete account "${target.username}" and all their cards, decks, and wishlist? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setUserMgmtMsg(null);
+    const res = await fetch(
+      `/api/admin/users?id=${encodeURIComponent(target.id)}`,
+      { method: "DELETE" }
+    );
+    const data = await res.json();
+    if (res.ok) {
+      setUserMgmtMsg(`Deleted account ${target.username}.`);
+      await refreshAdminUsers();
+    } else {
+      setUserMgmtMsg(data.error ?? "Could not delete account.");
+    }
+  };
 
   const refreshAdminUsage = async () => {
     const r = await fetch("/api/admin/usage");
@@ -144,29 +249,68 @@ export default function SettingsPage() {
       const d: AdminUsageData = await r.json();
       setAdminUsage(d);
       if (d.limits) {
-        setLimitDraft((prev) => prev ?? { ...d.limits! });
+        setLimitDraftStr((prev) => prev ?? limitsToDraftStr(d.limits!));
       }
     }
   };
 
   const saveAdminLimits = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!limitDraft) return;
+    if (!limitDraftStr) return;
     setSavingLimits(true);
     setLimitsMsg(null);
     setLimitsError(null);
+    const parseOr = (s: string, fallback: number, min: number, max: number) => {
+      const n = Number.parseInt(s, 10);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, n));
+    };
+    const payload: ServerAiLimits = {
+      globalMonthlyTokenBudget: parseOr(
+        limitDraftStr.globalMonthlyTokenBudget,
+        5_000_000,
+        0,
+        500_000_000
+      ),
+      userDailyScanLimit: parseOr(limitDraftStr.userDailyScanLimit, 40, 0, 10_000),
+      userDailyDeckLimit: parseOr(limitDraftStr.userDailyDeckLimit, 10, 0, 1_000),
+      globalDailyScanLimit: parseOr(
+        limitDraftStr.globalDailyScanLimit,
+        200,
+        0,
+        100_000
+      ),
+      globalDailyDeckLimit: parseOr(
+        limitDraftStr.globalDailyDeckLimit,
+        50,
+        0,
+        10_000
+      ),
+      userBurstScansPerMin: parseOr(
+        limitDraftStr.userBurstScansPerMin,
+        6,
+        1,
+        120
+      ),
+      userBurstDecksPerMin: parseOr(
+        limitDraftStr.userBurstDecksPerMin,
+        2,
+        1,
+        60
+      ),
+    };
     try {
       const res = await fetch("/api/admin/usage", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(limitDraft),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
         setLimitsError(data.error ?? "Failed to update AI guardrails.");
       } else {
         setLimitsMsg("AI guardrails updated — active immediately.");
-        setLimitDraft(data.limits);
+        setLimitDraftStr(limitsToDraftStr(data.limits));
         await refreshAdminUsage();
       }
     } finally {
@@ -186,7 +330,7 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setLimitDraft(data.limits);
+        setLimitDraftStr(limitsToDraftStr(data.limits));
         setLimitsMsg("Reverted to .env server defaults.");
         await refreshAdminUsage();
       } else {
@@ -239,12 +383,15 @@ export default function SettingsPage() {
           fetch("/api/admin/invites")
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => d?.invites && setInvites(d.invites));
+          fetch("/api/admin/users")
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => d?.users && setAdminUsers(d.users));
           fetch("/api/admin/usage")
             .then((r) => (r.ok ? r.json() : null))
             .then((d: AdminUsageData | null) => {
               if (d) {
                 setAdminUsage(d);
-                if (d.limits) setLimitDraft({ ...d.limits });
+                if (d.limits) setLimitDraftStr(limitsToDraftStr(d.limits));
               }
             });
         }
@@ -314,12 +461,16 @@ export default function SettingsPage() {
   };
 
   const createInvite = async () => {
+    const maxUses = Math.max(
+      1,
+      Math.min(100, Number.parseInt(inviteMaxUsesInput, 10) || 5)
+    );
     const res = await fetch("/api/admin/invites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         label: inviteLabel || "Friend Invite",
-        maxUses: inviteMaxUses,
+        maxUses,
         expiresInDays: 30,
       }),
     });
@@ -1049,15 +1200,28 @@ export default function SettingsPage() {
                 className="input-field text-sm flex-1 min-w-[180px]"
               />
               <input
-                type="number"
-                min={1}
-                max={100}
-                value={inviteMaxUses}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={inviteMaxUsesInput}
                 onChange={(e) =>
-                  setInviteMaxUses(Math.max(1, Number(e.target.value) || 1))
+                  setInviteMaxUsesInput(
+                    e.target.value.replace(/[^0-9]/g, "").slice(0, 3)
+                  )
                 }
-                className="input-field text-sm w-24"
-                title="Max uses"
+                onBlur={() =>
+                  setInviteMaxUsesInput(
+                    String(
+                      Math.max(
+                        1,
+                        Math.min(100, Number.parseInt(inviteMaxUsesInput, 10) || 5)
+                      )
+                    )
+                  )
+                }
+                placeholder="Uses"
+                className="input-field text-sm w-24 text-center"
+                title="Max uses (1–100)"
               />
               <button
                 onClick={createInvite}
@@ -1113,6 +1277,134 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          {/* Registered Accounts (Admin User Management) */}
+          <div className="space-y-3 pt-4 border-t">
+            <h3 className="text-sm font-bold flex items-center gap-1.5">
+              <Users className="w-4 h-4" style={{ color: "var(--accent)" }} />
+              <span>Registered Accounts ({adminUsers.length})</span>
+            </h3>
+
+            {tempPwBanner && (
+              <div
+                className="p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2"
+                style={{
+                  backgroundColor: "rgba(16,185,129,0.12)",
+                  borderColor: "var(--success)",
+                }}
+              >
+                <div>
+                  <div className="font-bold" style={{ color: "var(--success)" }}>
+                    One-Time Temporary Password for {tempPwBanner.username}:
+                  </div>
+                  <div className="font-mono text-sm font-extrabold mt-0.5">
+                    {tempPwBanner.tempPassword}
+                  </div>
+                  <div className="opacity-75 mt-0.5">
+                    Send this to your friend so they can log in and set a new password under Settings.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(tempPwBanner.tempPassword);
+                    setCopiedCode(tempPwBanner.tempPassword);
+                    setTimeout(() => setCopiedCode(null), 1500);
+                  }}
+                  className="btn-primary text-xs px-3 py-1.5 inline-flex items-center gap-1"
+                >
+                  {copiedCode === tempPwBanner.tempPassword ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {copiedCode === tempPwBanner.tempPassword ? "Copied" : "Copy"}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {userMgmtMsg && (
+              <p className="text-xs font-semibold" style={{ color: "var(--success)" }}>
+                {userMgmtMsg}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              {adminUsers.map((acct) => {
+                const isSelf = acct.id === user?.id;
+                return (
+                  <div
+                    key={acct.id}
+                    className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{ backgroundColor: "var(--surface-2)" }}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-sm">{acct.username}</span>
+                        <span
+                          className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded"
+                          style={{
+                            backgroundColor:
+                              acct.role === "admin"
+                                ? "var(--accent)"
+                                : "var(--surface)",
+                            color:
+                              acct.role === "admin"
+                                ? "var(--accent-fg)"
+                                : "var(--text-muted)",
+                          }}
+                        >
+                          {acct.role}
+                        </span>
+                        {isSelf && (
+                          <span className="text-[10px] opacity-65">(You)</span>
+                        )}
+                      </div>
+                      <div className="opacity-75 text-[11px] truncate">
+                        {acct.email} · {acct.totalCards.toLocaleString()} cards (
+                        {acct.uniqueCards} unique) · {acct.decksCount} decks ·{" "}
+                        {acct.wishlistCount} wishlist
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => resetFriendPassword(acct)}
+                        className="btn-secondary text-[11px] px-2.5 py-1.5 inline-flex items-center gap-1"
+                        title="Generate a one-time temporary password"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                        <span>Reset PW</span>
+                      </button>
+                      {!isSelf && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserRole(acct)}
+                            className="btn-secondary text-[11px] px-2.5 py-1.5"
+                          >
+                            {acct.role === "admin" ? "Demote" : "Make Admin"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteFriendAccount(acct)}
+                            className="p-1.5 rounded-lg border"
+                            style={{ color: "var(--danger)" }}
+                            title={`Delete ${acct.username}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* AI Credit Usage Monitor & Editable Guardrails */}
           {adminUsage && (
             <div className="space-y-3 pt-4 border-t">
@@ -1138,7 +1430,7 @@ export default function SettingsPage() {
                     type="button"
                     onClick={() => {
                       if (!editLimitsOpen && adminUsage.limits) {
-                        setLimitDraft({ ...adminUsage.limits });
+                        setLimitDraftStr(limitsToDraftStr(adminUsage.limits));
                       }
                       setLimitsMsg(null);
                       setLimitsError(null);
@@ -1222,7 +1514,7 @@ export default function SettingsPage() {
                 );
               })()}
 
-              {editLimitsOpen && limitDraft && (
+              {editLimitsOpen && limitDraftStr && (
                 <form
                   onSubmit={saveAdminLimits}
                   className="p-4 rounded-2xl border space-y-4"
@@ -1240,17 +1532,16 @@ export default function SettingsPage() {
                     </label>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
-                        type="number"
-                        min={0}
-                        max={500_000_000}
-                        step={100_000}
-                        value={limitDraft.globalMonthlyTokenBudget}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={limitDraftStr.globalMonthlyTokenBudget}
                         onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            globalMonthlyTokenBudget: Math.max(
-                              0,
-                              Number(e.target.value) || 0
+                          setLimitDraftStr({
+                            ...limitDraftStr,
+                            globalMonthlyTokenBudget: e.target.value.replace(
+                              /[^0-9]/g,
+                              ""
                             ),
                           })
                         }
@@ -1268,14 +1559,15 @@ export default function SettingsPage() {
                             key={preset.label}
                             type="button"
                             onClick={() =>
-                              setLimitDraft({
-                                ...limitDraft,
-                                globalMonthlyTokenBudget: preset.value,
+                              setLimitDraftStr({
+                                ...limitDraftStr,
+                                globalMonthlyTokenBudget: String(preset.value),
                               })
                             }
                             className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold"
                             style={
-                              limitDraft.globalMonthlyTokenBudget === preset.value
+                              Number(limitDraftStr.globalMonthlyTokenBudget) ===
+                              preset.value
                                 ? {
                                     backgroundColor: "var(--accent)",
                                     color: "var(--accent-fg)",
@@ -1291,134 +1583,37 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  {/* Daily & Burst Limits Grid */}
+                  {/* Daily & Burst Limits Grid (free-typing mobile numeric inputs) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Per-User Daily Scans
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={10_000}
-                        value={limitDraft.userDailyScanLimit}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            userDailyScanLimit: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Per-User Daily AI Decks
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={1_000}
-                        value={limitDraft.userDailyDeckLimit}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            userDailyDeckLimit: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Server Daily Scans Cap
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100_000}
-                        value={limitDraft.globalDailyScanLimit}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            globalDailyScanLimit: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Server Daily AI Decks Cap
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={10_000}
-                        value={limitDraft.globalDailyDeckLimit}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            globalDailyDeckLimit: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Burst Limit: Scans / Min
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={120}
-                        value={limitDraft.userBurstScansPerMin}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            userBurstScansPerMin: Math.max(
-                              1,
-                              Number(e.target.value) || 1
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Burst Limit: Decks / Min
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={60}
-                        value={limitDraft.userBurstDecksPerMin}
-                        onChange={(e) =>
-                          setLimitDraft({
-                            ...limitDraft,
-                            userBurstDecksPerMin: Math.max(
-                              1,
-                              Number(e.target.value) || 1
-                            ),
-                          })
-                        }
-                        className="input-field text-sm font-mono"
-                      />
-                    </div>
+                    {(
+                      [
+                        { key: "userDailyScanLimit", label: "Per-User Daily Scans" },
+                        { key: "userDailyDeckLimit", label: "Per-User Daily AI Decks" },
+                        { key: "globalDailyScanLimit", label: "Server Daily Scans Cap" },
+                        { key: "globalDailyDeckLimit", label: "Server Daily AI Decks Cap" },
+                        { key: "userBurstScansPerMin", label: "Burst Limit: Scans / Min" },
+                        { key: "userBurstDecksPerMin", label: "Burst Limit: Decks / Min" },
+                      ] as const
+                    ).map((field) => (
+                      <div key={field.key}>
+                        <label className="block font-semibold mb-1">
+                          {field.label}
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          value={limitDraftStr[field.key]}
+                          onChange={(e) =>
+                            setLimitDraftStr({
+                              ...limitDraftStr,
+                              [field.key]: e.target.value.replace(/[^0-9]/g, ""),
+                            })
+                          }
+                          className="input-field text-sm font-mono"
+                        />
+                      </div>
+                    ))}
                   </div>
 
                   {limitsMsg && (

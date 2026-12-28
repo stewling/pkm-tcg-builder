@@ -81,9 +81,11 @@ export default function CardsExplorerPage() {
     const sp = new URLSearchParams(window.location.search);
     const initialQ = sp.get("q");
     const initialSet = sp.get("setId");
+    const initialHideOwned = sp.get("hideOwned");
     const initialDex = Number.parseInt(sp.get("dexId") ?? "", 10);
     if (initialQ) setQuery(initialQ);
     if (initialSet) setSetId(initialSet);
+    if (initialHideOwned === "true") setHideOwned(true);
     if (Number.isFinite(initialDex) && initialDex >= 1 && initialDex <= 1025) {
       setDexId(initialDex);
     }

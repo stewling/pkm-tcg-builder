@@ -54,7 +54,11 @@ export default function ScannerPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResponse | null>(null);
   const [variant, setVariant] = useState("normal");
-  const [quantity, setQuantity] = useState(1);
+  const [quantityInput, setQuantityInput] = useState("1");
+  const parsedQuantity = Math.max(
+    1,
+    Math.min(99, Number.parseInt(quantityInput, 10) || 1)
+  );
   const [isGraded, setIsGraded] = useState(false);
   const [gradingCompany, setGradingCompany] = useState("ACE");
   const [gradeValue, setGradeValue] = useState("10");
@@ -253,15 +257,15 @@ export default function ScannerPage() {
         isGraded,
         gradingCompany: isGraded ? gradingCompany : null,
         gradeValue: isGraded ? gradeValue : null,
-        quantity,
+        quantity: parsedQuantity,
       }),
     });
     if (res.ok) {
       setSessionLog((prev) => [
-        `${quantity}× ${candidate.name} (${candidate.setName} #${candidate.localId})${isGraded ? ` [${gradingCompany} ${gradeValue}]` : ` [${variant}]`}`,
+        `${parsedQuantity}× ${candidate.name} (${candidate.setName} #${candidate.localId})${isGraded ? ` [${gradingCompany} ${gradeValue}]` : ` [${variant}]`}`,
         ...prev,
       ]);
-      setQuantity(1);
+      setQuantityInput("1");
       resetForNextScan();
     }
   };
@@ -466,14 +470,17 @@ export default function ScannerPage() {
             <div>
               <label className="opacity-70 text-[11px]">Qty</label>
               <input
-                type="number"
-                min={1}
-                max={99}
-                value={quantity}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={quantityInput}
                 onChange={(e) =>
-                  setQuantity(Math.max(1, Number(e.target.value) || 1))
+                  setQuantityInput(
+                    e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
+                  )
                 }
-                className="input-field text-xs mt-0.5"
+                onBlur={() => setQuantityInput(String(parsedQuantity))}
+                className="input-field text-xs mt-0.5 text-center font-semibold"
               />
             </div>
             <label className="col-span-2 flex items-center gap-2 pt-4 cursor-pointer">

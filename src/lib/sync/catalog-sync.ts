@@ -5,6 +5,8 @@ import {
   cardFingerprints,
   cards,
   cardSets,
+  collectionItems,
+  collectionValueSnapshots,
   type CardAbility,
   type CardAttack,
   type CardWeakness,
@@ -26,6 +28,7 @@ import {
   fetchGbpFxRates,
   parsePtcgApiPricing,
   parseTcgdexPricing,
+  resolveCardPriceRange,
   toPriceAvgPence,
   type FxRatesToGbp,
   type RawPtcgApiPricing,
@@ -1420,6 +1423,68 @@ export async function syncUkCatalog(options?: {
     stats.pricesUpdated += await syncCardPrices(fxRates);
   } catch (err) {
     console.warn("[sync:prices] Price sync warning:", String(err));
+  }
+
+  // Pass G: Record weekly UK GBP valuation snapshot for every user with owned cards
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const allOwned = await db
+      .select({
+        userId: collectionItems.userId,
+        quantity: collectionItems.quantity,
+        variant: collectionItems.variant,
+        paidPence: collectionItems.paidPence,
+        pricing: cards.pricing,
+      })
+      .from(collectionItems)
+      .innerJoin(cards, eq(collectionItems.cardId, cards.id));
+
+    const byUser = new Map<
+      string,
+      { totalAvgPence: number; totalPaidPence: number; totalCards: number }
+    >();
+    for (const r of allOwned) {
+      const curr = byUser.get(r.userId) ?? {
+        totalAvgPence: 0,
+        totalPaidPence: 0,
+        totalCards: 0,
+      };
+      const unit = resolveCardPriceRange(r.pricing, r.variant);
+      if (unit?.avgGbp !== null && unit?.avgGbp !== undefined) {
+        curr.totalAvgPence += Math.round(unit.avgGbp * 100) * r.quantity;
+      }
+      if (r.paidPence !== null && r.paidPence !== undefined) {
+        curr.totalPaidPence += r.paidPence * r.quantity;
+      }
+      curr.totalCards += r.quantity;
+      byUser.set(r.userId, curr);
+    }
+
+    for (const [userId, snap] of byUser.entries()) {
+      if (snap.totalCards <= 0) continue;
+      await db
+        .insert(collectionValueSnapshots)
+        .values({
+          userId,
+          snapshotDate: today,
+          totalAvgPence: snap.totalAvgPence,
+          totalPaidPence: snap.totalPaidPence,
+          totalCards: snap.totalCards,
+        })
+        .onConflictDoUpdate({
+          target: [
+            collectionValueSnapshots.userId,
+            collectionValueSnapshots.snapshotDate,
+          ],
+          set: {
+            totalAvgPence: snap.totalAvgPence,
+            totalPaidPence: snap.totalPaidPence,
+            totalCards: snap.totalCards,
+          },
+        });
+    }
+  } catch (err) {
+    console.warn("[sync:snapshots] Snapshot warning:", String(err));
   }
 
   return stats;

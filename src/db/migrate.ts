@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS collection_items (
   grade_value TEXT,
   quantity INTEGER NOT NULL DEFAULT 1,
   for_trade_qty INTEGER NOT NULL DEFAULT 0,
+  paid_pence INTEGER,
   binder_tag TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS collection_items (
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS paid_pence INTEGER;
 CREATE INDEX IF NOT EXISTS collection_user_id_idx ON collection_items(user_id);
 CREATE INDEX IF NOT EXISTS collection_user_card_idx ON collection_items(user_id, card_id);
 CREATE INDEX IF NOT EXISTS collection_custom_col_idx ON collection_items(custom_collection_id);
@@ -255,6 +257,18 @@ CREATE TABLE IF NOT EXISTS server_settings (
   value JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS collection_value_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  snapshot_date TEXT NOT NULL,
+  total_avg_pence INTEGER NOT NULL DEFAULT 0,
+  total_paid_pence INTEGER NOT NULL DEFAULT 0,
+  total_cards INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS col_val_snap_user_date_uidx ON collection_value_snapshots(user_id, snapshot_date);
+CREATE INDEX IF NOT EXISTS col_val_snap_user_idx ON collection_value_snapshots(user_id);
 `;
 
 export async function runMigrations(): Promise<void> {

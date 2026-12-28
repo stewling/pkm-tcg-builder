@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Shuffle, Plus } from "lucide-react";
+import { BarChart3, Plus, Shuffle } from "lucide-react";
+import {
+  isBasicPokemonSim,
+  runOpeningHandMonteCarlo,
+  type MonteCarloOpeningStats,
+} from "@/lib/deck-simulator";
 
 export interface SimCard {
   cardId: string;
@@ -9,15 +14,9 @@ export interface SimCard {
   supertype: string;
   subtypes: string[];
   evolvesFrom?: string | null;
+  roleTags?: string[];
   quantity: number;
   thumbUrl: string;
-}
-
-function isBasic(c: SimCard): boolean {
-  if (c.supertype.toLowerCase() !== "pokemon") return false;
-  const subs = c.subtypes.map((s) => s.toLowerCase());
-  if (subs.includes("basic")) return true;
-  return !c.evolvesFrom && !subs.includes("stage 1") && !subs.includes("stage 2");
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -42,12 +41,19 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
   const [prizes, setPrizes] = useState<SimCard[]>([]);
   const [library, setLibrary] = useState<SimCard[]>([]);
   const [mulligans, setMulligans] = useState(0);
+  const [simSeed, setSimSeed] = useState(0);
+
+  const monteCarlo: MonteCarloOpeningStats = useMemo(
+    () => runOpeningHandMonteCarlo(cards, 1000),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cards, simSeed]
+  );
 
   const dealNewHand = () => {
     if (flatDeck.length < 7) return;
     const shuffled = shuffle(flatDeck);
     const opening = shuffled.slice(0, 7);
-    const hasBasic = opening.some(isBasic);
+    const hasBasic = opening.some(isBasicPokemonSim);
     setHand(opening);
     setPrizes(shuffled.slice(7, 13));
     setLibrary(shuffled.slice(13));
@@ -64,13 +70,25 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
     <div className="card-surface p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-bold">Opening Hand &amp; Mulligan Simulator</h2>
+          <h2 className="text-base font-bold flex items-center gap-1.5">
+            <BarChart3 className="w-4 h-4" style={{ color: "var(--accent)" }} />
+            <span>Opening Hand, Mulligan &amp; Monte Carlo Simulator</span>
+          </h2>
           <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Test 7-card opening hands, check mulligans, and peek at your 6 Prize cards.
+            1,000 simulated games for Turn-1 consistency &amp; prize risk, plus live 7-card opening hands &amp; 6 Prize cards.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
+            type="button"
+            onClick={() => setSimSeed((s) => s + 1)}
+            className="btn-secondary text-xs inline-flex items-center gap-1.5 px-3"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Re-run 1,000 Sims</span>
+          </button>
+          <button
+            type="button"
             onClick={dealNewHand}
             className="btn-primary text-xs inline-flex items-center gap-1.5 px-3"
           >
@@ -79,6 +97,7 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
           </button>
           {hand.length > 0 && library.length > 0 && (
             <button
+              type="button"
               onClick={drawOne}
               className="btn-secondary text-xs inline-flex items-center gap-1 px-3"
             >
@@ -89,8 +108,130 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
         </div>
       </div>
 
+      {/* Monte Carlo 1,000-Draw Odds Dashboard */}
+      {monteCarlo.iterations > 0 && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div
+              className="p-3 rounded-xl"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="opacity-70 text-[11px]">Playable Opening 7</div>
+              <div
+                className="font-extrabold text-base mt-0.5"
+                style={{
+                  color:
+                    monteCarlo.basicOpeningPct >= 80
+                      ? "var(--success)"
+                      : monteCarlo.basicOpeningPct >= 65
+                        ? "#f59e0b"
+                        : "var(--danger)",
+                }}
+              >
+                {monteCarlo.basicOpeningPct}%
+              </div>
+              <div className="text-[10px] opacity-70">
+                Avg {monteCarlo.avgBasicsInHand} Basics
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="opacity-70 text-[11px]">Mulligan Rate</div>
+              <div
+                className="font-extrabold text-base mt-0.5"
+                style={{
+                  color:
+                    monteCarlo.mulliganPct <= 20
+                      ? "var(--success)"
+                      : monteCarlo.mulliganPct <= 35
+                        ? "#f59e0b"
+                        : "var(--danger)",
+                }}
+              >
+                {monteCarlo.mulliganPct}%
+              </div>
+              <div className="text-[10px] opacity-70">
+                {monteCarlo.basicCount} Basics in deck
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="opacity-70 text-[11px]">Turn-1 Supporter</div>
+              <div className="font-extrabold text-base mt-0.5">
+                {monteCarlo.supporterTurn1Pct}%
+              </div>
+              <div className="text-[10px] opacity-70">
+                {monteCarlo.supporterCount} Supporters
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="opacity-70 text-[11px]">Turn-1 Ball / Search</div>
+              <div className="font-extrabold text-base mt-0.5">
+                {monteCarlo.searchTurn1Pct}%
+              </div>
+              <div className="text-[10px] opacity-70">
+                {monteCarlo.searchTrainerCount} search cards
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl col-span-2 sm:col-span-1"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="opacity-70 text-[11px]">Turn-1 Energy</div>
+              <div className="font-extrabold text-base mt-0.5">
+                {monteCarlo.energyTurn1Pct}%
+              </div>
+              <div className="text-[10px] opacity-70">
+                {monteCarlo.energyCount} Energy
+              </div>
+            </div>
+          </div>
+
+          {monteCarlo.keyCardPrizeRisk.length > 0 && (
+            <div
+              className="p-3 rounded-xl text-xs space-y-1.5"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              <div className="font-semibold opacity-80">
+                Low-Copy Prize Risk (All copies stuck in your 6 Prize cards):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {monteCarlo.keyCardPrizeRisk.map((k) => (
+                  <span
+                    key={k.cardId}
+                    className="px-2.5 py-1 rounded-lg border text-[11px]"
+                    style={{ backgroundColor: "var(--surface)" }}
+                  >
+                    <strong>{k.name}</strong> ({k.copies}×):{" "}
+                    <span
+                      className="font-bold"
+                      style={{
+                        color: k.allPrizedPct >= 8 ? "#f59e0b" : "var(--text)",
+                      }}
+                    >
+                      {k.allPrizedPct}%
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {hand.length > 0 && (
-        <div className="space-y-4">
+        <div className="space-y-4 pt-2 border-t">
           {mulligans > 0 ? (
             <div
               className="p-2.5 rounded-xl text-xs font-semibold"
@@ -109,7 +250,7 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
                 color: "var(--success)",
               }}
             >
-              Playable Opening Hand ({hand.filter(isBasic).length} Basic Pokémon)
+              Playable Opening Hand ({hand.filter(isBasicPokemonSim).length} Basic Pokémon)
             </div>
           )}
 
@@ -135,18 +276,24 @@ export function OpeningHandSim({ cards }: { cards: SimCard[] }) {
 
           {prizes.length > 0 && (
             <div>
-              <div className="text-xs font-semibold mb-1.5 opacity-75">
+              <div className="text-xs font-semibold mb-2 opacity-75">
                 6 Prize Cards (Check what got prized!)
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                 {prizes.map((p, idx) => (
-                  <span
+                  <div
                     key={`${p.cardId}-p-${idx}`}
-                    className="text-xs px-2.5 py-1 rounded-lg border"
-                    style={{ backgroundColor: "var(--surface-2)" }}
+                    className="space-y-1 text-center"
                   >
-                    {p.name}
-                  </span>
+                    <img
+                      src={p.thumbUrl}
+                      alt={p.name}
+                      className="w-full aspect-[245/342] rounded-lg object-cover shadow opacity-90"
+                    />
+                    <div className="text-[10px] font-medium truncate">
+                      {p.name}
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>

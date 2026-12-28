@@ -20,14 +20,15 @@
 | Area | What's Included |
 | :--- | :--- |
 | **UK Card Catalog & Local Caching** | Full English/UK Pokémon TCG catalog cached locally on your server (cards, artwork WebPs, set logos, visual fingerprints, format rules, banlists & 10 Meta decks). Automated weekly background sync + Admin-only **Sync Now** button. Works reliably behind reverse proxies with zero remote CDN dependency at runtime. |
-| **9-Pocket Binder & Custom Collections** | Visual **3×3 9-Pocket Binder** (default) or **List View** with 3D holographic tilt/shimmer, **Favourites**, **Custom Collections** (e.g. a *Ditto Binder*), **Collector-Only deck locks**, Standard vs. Master Set completion with official set logos, and **ACE / PSA / CGC / BGS graded slabs** (automatically excluded from playable decks). |
+| **9-Pocket Binder & Custom Collections** | Visual **3×3 9-Pocket Binder** (default) or **List View** with 3D holographic tilt/shimmer, **Favourites**, **Custom Collections** (e.g. a *Ditto Binder*), **Collector-Only deck locks**, **ACE / PSA / CGC / BGS graded slabs** (automatically excluded from playable decks), optional **Paid £ Purchase Price & Gain/Loss tracking**, **Top 10 Valuable Cards & Slabs**, and **Collection Value History sparkline**. |
+| **UK Set Master Tracker** | Dedicated visual grid of every UK expansion with cached **official set logos**, **Standard vs. Master Set** `%` completion bars, estimated **UK £ GBP cost to finish**, series/progress filtering, and 1-tap **"Missing Cards"** hunting. |
 | **National Pokédex (Gen 1–9)** | Game-style **1,025-species National Pokédex** (`#0001 Bulbasaur` → `#1025 Pecharunt`) divided by Generations 1–9 with overall & per-region catch percentages, **uniform official Pokémon character artwork cached locally on your server** (full colour for caught species, dimmed monochrome for missing species — zero card-art clutter or missing placeholders), and **exact species-matched** UK catalog hunting (e.g. *Mew* excludes *Mewtwo*). |
 | **UK GBP Prices & Valuations** | Weekly-synced **Min / Average / Max UK GBP (£)** market prices per card & variant (Cardmarket EUR + TCGplayer USD → GBP), total **Collection Valuation**, **Custom Collection values**, **Wishlist cost**, and **Full Deck + Missing Cards Cost** before you commit to buying. |
 | **UK Card Explorer & Rapid Mass Add** | Search by name, move text, or shorthand (`SVI 125`), **Hide Owned Cards** filter, full set display without pagination, and **Mass Select with per-card `- / +` quantities** to log booster openings in seconds. |
 | **Offline-First Camera Card Scanner** | Local server-side matching using **auto card-edge cropping, visual fingerprints (pHash + colour histogram), and multi-token + HP local Tesseract OCR (0 AI credits)** — with optional multi-provider AI Vision fallback (**Google Gemini, Groq, OpenRouter `:free`, Ollama local, OpenAI, or Claude**) featuring **live model auto-discovery** and **editable Admin AI credit guardrails**. |
-| **Strategy Deck Builder & Meta Decks** | Build legal 60-card decks by **Type, Pokémon, Move/Mechanic, Playstyle**, or **Surprise Me!** across *Unlimited, Standard, Expanded, and GLC*. Smart **Playability & Energy-Matching rules** stop unworkable decks, plus **Visual Deck Spread**, **How to Play Tips**, **Opening Hand Simulator**, **Cross-Deck Card Reuse Alerts**, **PTCGL Export**, **Share Links**, **UK A4 Paper Proxies**, and **10 Popular & Meta Decks** with *Save for Later*. |
+| **Strategy Deck Builder & Meta Decks** | Build legal 60-card decks by **Type, Pokémon, Move/Mechanic, Playstyle**, or **Surprise Me!** across *Unlimited, Standard, Expanded, and GLC*. Smart **Playability & Energy-Matching rules** stop unworkable decks, plus **Visual Deck Spread**, **How to Play Tips**, **1,000-Draw Monte Carlo Opening Hand, Mulligan & 6-Prize Simulator**, **Cross-Deck Card Reuse Alerts**, **PTCGL Export**, **Share Links**, **UK A4 Paper Proxies**, and **10 Popular & Meta Decks** with *Save for Later*. |
 | **Wishlist, UK Retailers & Trades** | Card Wishlist with UK singles links (*Cardmarket, Chaos Cards, Magic Madhouse, Total Cards, Zatu Games, eBay UK*), **UK A4 Printable Wishlist** (with optional card photos), and privacy-first **Opt-In Friend Trade Matching**. |
-| **20 Themes, Spreadsheets & Multi-User** | **20 selectable themes** (3 Standard + 17 Pokémon Light & Dark themes) inside a compact Settings picker, **Excel / Google Sheets (`.xlsx`) + CSV + JSON** export/import, confirmed **Collection Reset**, iOS/Android home-screen PNG PWA icons, and invite-gated multi-user accounts. |
+| **20 Themes, Spreadsheets & Multi-User Admin** | **20 selectable themes** (3 Standard + 17 Pokémon Light & Dark themes) inside a compact Settings picker, **Excel / Google Sheets (`.xlsx`) + CSV + JSON** export/import, confirmed **Collection Reset**, iOS/Android home-screen PNG PWA icons, invite-gated multi-user accounts, and **Admin User Management** (view accounts, one-time friend password reset, role management & live editable AI guardrails). |
 
 ---
 
@@ -68,11 +69,17 @@
   <tr>
     <td width="50%">
       <img src="docs/screenshots/deck-builder.png" alt="60-Card Strategy Deck Builder and Visual Spread" />
-      <br /><sub><strong>Deck Builder</strong> — Legal &amp; playability validation, deck valuation, setup tips &amp; Visual Spread mode</sub>
+      <br /><sub><strong>Deck Builder</strong> — Legal &amp; playability validation, 1,000-draw Monte Carlo hand/mulligan simulator, setup tips &amp; Visual Spread</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/meta-and-card-modal.png" alt="Popular Meta Decks and 3D Holo Card Detail Modal" />
-      <br /><sub><strong>Meta Decks &amp; Card Inspector</strong> — 3D holo card modal, Energy cost orbs, Min/Avg/Max GBP prices &amp; UK singles links</sub>
+      <img src="docs/screenshots/set-tracker.png" alt="UK Set Master Tracker with Official Logos and GBP Completion Cost" />
+      <br /><sub><strong>UK Set Master Tracker</strong> — Standard &amp; Master Set % bars, cached official logos, UK £ cost to finish &amp; 1-tap missing card hunt</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshots/meta-and-card-modal.png" alt="Popular Meta Decks and 3D Holo Card Detail Modal" width="68%" />
+      <br /><sub><strong>Meta Decks &amp; Card Inspector</strong> — 3D holo card modal, Energy cost orbs, Min/Avg/Max GBP prices, Paid £ P/L &amp; UK singles links</sub>
     </td>
   </tr>
 </table>

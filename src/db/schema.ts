@@ -247,6 +247,7 @@ export const collectionItems = pgTable(
     gradeValue: text("grade_value"), // e.g., 10, 9.5, 9
     quantity: integer("quantity").notNull().default(1),
     forTradeQty: integer("for_trade_qty").notNull().default(0),
+    paidPence: integer("paid_pence"), // Optional purchase price per unit in UK pence
     binderTag: text("binder_tag").default(""),
     notes: text("notes").default(""),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -448,3 +449,24 @@ export const serverSettings = pgTable("server_settings", {
     .defaultNow()
     .notNull(),
 });
+
+export const collectionValueSnapshots = pgTable(
+  "collection_value_snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    snapshotDate: text("snapshot_date").notNull(), // YYYY-MM-DD
+    totalAvgPence: integer("total_avg_pence").notNull().default(0),
+    totalPaidPence: integer("total_paid_pence").notNull().default(0),
+    totalCards: integer("total_cards").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("col_val_snap_user_date_uidx").on(t.userId, t.snapshotDate),
+    index("col_val_snap_user_idx").on(t.userId),
+  ]
+);

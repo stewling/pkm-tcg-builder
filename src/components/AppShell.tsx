@@ -7,6 +7,7 @@ import {
   BookOpen,
   Camera,
   FolderHeart,
+  FolderKanban,
   Heart,
   Layers,
   Library,
@@ -43,6 +44,7 @@ const MOBILE_NAV = [
 const DESKTOP_NAV = [
   { href: "/collection", label: "My Collection", icon: Library },
   { href: "/pokedex", label: "Pokédex", icon: BookOpen },
+  { href: "/sets", label: "Set Master Tracker", icon: FolderKanban },
   { href: "/cards", label: "UK Card Explorer", icon: Search },
   { href: "/scan", label: "Card Scanner", icon: Camera },
   { href: "/wishlist", label: "Wishlist", icon: Heart },
@@ -218,6 +220,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }}
           >
             <BookOpen className="w-5 h-5" />
+          </Link>
+          <Link
+            href="/sets"
+            aria-label="Set Master Tracker"
+            className="p-2.5 rounded-xl"
+            style={{
+              backgroundColor:
+                pathname === "/sets" ? "var(--accent-soft)" : "transparent",
+              color: pathname === "/sets" ? "var(--accent)" : "var(--text)",
+            }}
+          >
+            <FolderKanban className="w-5 h-5" />
           </Link>
           <Link
             href="/wishlist"

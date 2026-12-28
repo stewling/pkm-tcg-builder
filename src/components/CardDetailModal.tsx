@@ -59,7 +59,12 @@ export function CardDetailModal({
 }) {
   const [variant, setVariant] = useState("normal");
   const [condition, setCondition] = useState("NM");
-  const [quantity, setQuantity] = useState(1);
+  const [quantityInput, setQuantityInput] = useState("1");
+  const parsedQty = Math.max(
+    1,
+    Math.min(99, Number.parseInt(quantityInput, 10) || 1)
+  );
+  const [paidGbpInput, setPaidGbpInput] = useState("");
   const [isGraded, setIsGraded] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
   const [excludeFromDecks, setExcludeFromDecks] = useState(false);
@@ -69,7 +74,11 @@ export function CardDetailModal({
   >([]);
   const [gradingCompany, setGradingCompany] = useState("ACE");
   const [gradeValue, setGradeValue] = useState("10");
-  const [forTradeQty, setForTradeQty] = useState(0);
+  const [forTradeInput, setForTradeInput] = useState("0");
+  const parsedForTrade = Math.min(
+    parsedQty,
+    Math.max(0, Number.parseInt(forTradeInput, 10) || 0)
+  );
   const [binderTag, setBinderTag] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -172,6 +181,9 @@ export function CardDetailModal({
     setSaving(true);
     setFeedback(null);
     try {
+      const parsedPaid = paidGbpInput.trim()
+        ? Number.parseFloat(paidGbpInput.trim())
+        : null;
       const res = await fetch("/api/collection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -185,8 +197,12 @@ export function CardDetailModal({
           customCollectionId: customCollectionId || null,
           gradingCompany: isGraded ? gradingCompany : null,
           gradeValue: isGraded ? gradeValue : null,
-          quantity,
-          forTradeQty: effectiveDeckExcluded ? 0 : forTradeQty,
+          quantity: parsedQty,
+          forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
+          paidGbp:
+            parsedPaid !== null && Number.isFinite(parsedPaid) && parsedPaid >= 0
+              ? Math.round(parsedPaid * 100) / 100
+              : null,
           binderTag,
         }),
       });
@@ -197,7 +213,7 @@ export function CardDetailModal({
         setFeedback(
           isGraded
             ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
-            : `Added ${quantity}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
+            : `Added ${parsedQty}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
         );
         onUpdated?.();
       }
@@ -407,14 +423,17 @@ export function CardDetailModal({
                 <div>
                   <label className="text-[11px] opacity-75">Quantity</label>
                   <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={quantity}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={quantityInput}
                     onChange={(e) =>
-                      setQuantity(Math.max(1, Number(e.target.value) || 1))
+                      setQuantityInput(
+                        e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
+                      )
                     }
-                    className="input-field text-xs mt-0.5"
+                    onBlur={() => setQuantityInput(String(parsedQty))}
+                    className="input-field text-xs mt-0.5 text-center font-semibold"
                   />
                 </div>
               </div>
@@ -444,6 +463,25 @@ export function CardDetailModal({
                     className="input-field text-xs mt-0.5"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] opacity-75">
+                  Optional Purchase Price Paid (£ GBP each — tracks Gain/Loss)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Optional e.g. 12.50"
+                  value={paidGbpInput}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                    if ((cleaned.match(/\./g) ?? []).length <= 1) {
+                      setPaidGbpInput(cleaned);
+                    }
+                  }}
+                  className="input-field text-xs mt-0.5"
+                />
               </div>
 
               {/* Optional Custom Collection + Favourite + Collector-Only Lock */}
@@ -546,16 +584,17 @@ export function CardDetailModal({
                     Spares marked For Trade
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    max={quantity}
-                    value={forTradeQty}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={forTradeInput}
                     onChange={(e) =>
-                      setForTradeQty(
-                        Math.min(quantity, Math.max(0, Number(e.target.value) || 0))
+                      setForTradeInput(
+                        e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
                       )
                     }
-                    className="input-field text-xs w-20"
+                    onBlur={() => setForTradeInput(String(parsedForTrade))}
+                    className="input-field text-xs w-20 text-center"
                   />
                 </div>
               ) : (

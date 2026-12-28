@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, desc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cards,
   cardSets,
   collectionItems,
+  collectionValueSnapshots,
   customCollections,
   wishlistItems,
 } from "@/db/schema";
@@ -37,6 +38,7 @@ const addCollectionSchema = z.object({
   gradeValue: z.string().trim().max(20).nullable().optional(),
   quantity: z.number().int().min(1).max(999).default(1),
   forTradeQty: z.number().int().min(0).max(999).default(0),
+  paidGbp: z.number().min(0).max(100_000).nullable().optional(),
   binderTag: z.string().trim().max(60).optional().default(""),
   notes: z.string().trim().max(300).optional().default(""),
 });
@@ -55,6 +57,7 @@ const patchCollectionSchema = z.object({
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
   forTradeQty: z.number().int().min(0).max(999).optional(),
+  paidGbp: z.number().min(0).max(100_000).nullable().optional(),
   binderTag: z.string().trim().max(60).optional(),
   notes: z.string().trim().max(300).optional(),
 });
@@ -109,6 +112,7 @@ export async function GET(req: NextRequest) {
       gradeValue: collectionItems.gradeValue,
       quantity: collectionItems.quantity,
       forTradeQty: collectionItems.forTradeQty,
+      paidPence: collectionItems.paidPence,
       binderTag: collectionItems.binderTag,
       notes: collectionItems.notes,
       updatedAt: collectionItems.updatedAt,
@@ -154,6 +158,10 @@ export async function GET(req: NextRequest) {
   let favoritesCount = 0;
   const uniqueCardIds = new Set<string>();
 
+  let totalPaidPence = 0;
+  let paidTrackedItems = 0;
+  let trackedMarketPence = 0;
+
   const mapped = rows.map((r) => {
     const isDeckExcluded =
       r.isGraded ||
@@ -173,12 +181,34 @@ export async function GET(req: NextRequest) {
         ? round2(unitPrice.avgGbp * r.quantity)
         : null;
 
+    const paidUnitGbp =
+      r.paidPence !== null && r.paidPence !== undefined
+        ? round2(r.paidPence / 100)
+        : null;
+    const paidTotalGbp =
+      paidUnitGbp !== null ? round2(paidUnitGbp * r.quantity) : null;
+    const gainLossGbp =
+      paidTotalGbp !== null && totalAvgGbp !== null
+        ? round2(totalAvgGbp - paidTotalGbp)
+        : null;
+
+    if (r.paidPence !== null && r.paidPence !== undefined) {
+      totalPaidPence += r.paidPence * r.quantity;
+      paidTrackedItems += r.quantity;
+      if (totalAvgGbp !== null) {
+        trackedMarketPence += Math.round(totalAvgGbp * 100);
+      }
+    }
+
     return {
       ...r,
       isDeckExcluded,
       pricing: r.pricing ?? null,
       unitPrice,
       totalAvgGbp,
+      paidUnitGbp,
+      paidTotalGbp,
+      gainLossGbp,
       thumbUrl: toCardThumbUrl({
         setId: r.setId,
         cardId: r.cardId,
@@ -203,6 +233,92 @@ export async function GET(req: NextRequest) {
     }))
   );
 
+  const totalPaidGbp = round2(totalPaidPence / 100);
+  const trackedMarketGbp = round2(trackedMarketPence / 100);
+  const gainLossGbp =
+    paidTrackedItems > 0 && trackedMarketPence > 0
+      ? round2(trackedMarketGbp - totalPaidGbp)
+      : null;
+  const gainLossPct =
+    gainLossGbp !== null && totalPaidGbp > 0
+      ? Math.round((gainLossGbp / totalPaidGbp) * 1000) / 10
+      : null;
+
+  const isUnfiltered =
+    !q &&
+    !setId &&
+    !gradedFilter &&
+    !favoritesOnly &&
+    !customCollectionId &&
+    !binderTag;
+
+  // Record today's collection valuation snapshot for unfiltered binder loads (non-blocking)
+  if (isUnfiltered && totalCards > 0) {
+    const today = new Date().toISOString().slice(0, 10);
+    const totalAvgPence = Math.round((valuation.avgGbp ?? 0) * 100);
+    await db
+      .insert(collectionValueSnapshots)
+      .values({
+        userId: user.id,
+        snapshotDate: today,
+        totalAvgPence,
+        totalPaidPence,
+        totalCards,
+      })
+      .onConflictDoUpdate({
+        target: [
+          collectionValueSnapshots.userId,
+          collectionValueSnapshots.snapshotDate,
+        ],
+        set: { totalAvgPence, totalPaidPence, totalCards },
+      })
+      .catch(() => {});
+  }
+
+  let valueHistory: Array<{
+    date: string;
+    avgGbp: number;
+    paidGbp: number;
+    totalCards: number;
+  }> = [];
+  if (isUnfiltered) {
+    const snaps = await db
+      .select()
+      .from(collectionValueSnapshots)
+      .where(eq(collectionValueSnapshots.userId, user.id))
+      .orderBy(asc(collectionValueSnapshots.snapshotDate))
+      .limit(26)
+      .catch(() => []);
+    valueHistory = snaps.map((s) => ({
+      date: s.snapshotDate,
+      avgGbp: round2(s.totalAvgPence / 100),
+      paidGbp: round2(s.totalPaidPence / 100),
+      totalCards: s.totalCards,
+    }));
+  }
+
+  const topValuableCards = [...mapped]
+    .filter((m) => m.unitPrice?.avgGbp !== null && m.unitPrice?.avgGbp !== undefined)
+    .sort((a, b) => (b.unitPrice?.avgGbp ?? 0) - (a.unitPrice?.avgGbp ?? 0))
+    .slice(0, 10)
+    .map((m) => ({
+      id: m.id,
+      cardId: m.cardId,
+      cardName: m.cardName,
+      setName: m.setName,
+      localId: m.localId,
+      variant: m.variant,
+      isGraded: m.isGraded,
+      gradingCompany: m.gradingCompany,
+      gradeValue: m.gradeValue,
+      quantity: m.quantity,
+      unitAvgGbp: m.unitPrice?.avgGbp ?? 0,
+      totalAvgGbp: m.totalAvgGbp ?? 0,
+      paidUnitGbp: m.paidUnitGbp,
+      gainLossGbp: m.gainLossGbp,
+      thumbUrl: m.thumbUrl,
+    }));
+
   return NextResponse.json({
     items: mapped,
     summary: {
@@ -213,6 +329,15 @@ export async function GET(req: NextRequest) {
       favoritesCount,
       uniqueCards: uniqueCardIds.size,
       valuation,
+      paidSummary: {
+        totalPaidGbp,
+        trackedMarketGbp,
+        paidTrackedItems,
+        gainLossGbp,
+        gainLossPct,
+      },
+      valueHistory,
+      topValuableCards,
     },
   });
 }
@@ -267,7 +392,12 @@ export async function POST(req: NextRequest) {
   }
 
   // Merge ungraded entries with matching (cardId, variant, condition, binderTag, customCollectionId, excludeFromDecks)
-  if (!data.isGraded && !validCustomColId) {
+  const paidPenceVal =
+    data.paidGbp !== undefined && data.paidGbp !== null
+      ? Math.round(data.paidGbp * 100)
+      : null;
+
+  if (!data.isGraded && !validCustomColId && paidPenceVal === null) {
     const [existing] = await db
       .select()
       .from(collectionItems)
@@ -336,6 +466,7 @@ export async function POST(req: NextRequest) {
         data.isGraded || data.excludeFromDecks
           ? 0
           : Math.min(data.quantity, data.forTradeQty),
+      paidPence: paidPenceVal,
       binderTag: data.binderTag,
       notes: data.notes,
       updatedAt: new Date(),
@@ -424,6 +555,10 @@ export async function PATCH(req: NextRequest) {
   if (data.gradingCompany !== undefined) updates.gradingCompany = data.gradingCompany;
   if (data.gradeValue !== undefined) updates.gradeValue = data.gradeValue;
   if (data.forTradeQty !== undefined) updates.forTradeQty = data.forTradeQty;
+  if (data.paidGbp !== undefined) {
+    updates.paidPence =
+      data.paidGbp === null ? null : Math.round(data.paidGbp * 100);
+  }
   if (data.binderTag !== undefined) updates.binderTag = data.binderTag;
   if (data.notes !== undefined) updates.notes = data.notes;
 
