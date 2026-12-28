@@ -79,6 +79,7 @@ export default function DecksPage() {
   const [surpriseStyle, setSurpriseStyle] = useState<"anti_meta" | "rogue" | "wildcard">("anti_meta");
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+  const [genReasons, setGenReasons] = useState<string[]>([]);
 
   const loadDecks = useCallback(async () => {
     setLoading(true);
@@ -104,6 +105,7 @@ export default function DecksPage() {
   const generateDeck = async (mode: "custom" | "surprise_me") => {
     setGenerating(true);
     setGenError(null);
+    setGenReasons([]);
     try {
       const res = await fetch("/api/decks/generate", {
         method: "POST",
@@ -123,7 +125,8 @@ export default function DecksPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setGenError(data.error ?? "Could not generate deck");
+        setGenError(data.error ?? "Could not generate a playable deck");
+        if (Array.isArray(data.reasons)) setGenReasons(data.reasons);
         return;
       }
       router.push(`/decks/${data.deck.id}`);
@@ -313,13 +316,21 @@ export default function DecksPage() {
 
         {genError && (
           <div
-            className="text-xs p-3 rounded-xl font-medium"
+            className="text-xs p-3.5 rounded-xl space-y-1.5 border"
             style={{
-              backgroundColor: "rgba(239,68,68,0.15)",
+              backgroundColor: "rgba(239,68,68,0.12)",
+              borderColor: "var(--danger)",
               color: "var(--danger)",
             }}
           >
-            {genError}
+            <div className="font-bold">{genError}</div>
+            {genReasons.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 opacity-95">
+                {genReasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 

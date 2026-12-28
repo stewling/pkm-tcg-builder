@@ -15,6 +15,7 @@ import {
   CardDetailModal,
   type ExplorerCard,
 } from "@/components/CardDetailModal";
+import { EnergyOrb } from "@/components/EnergyBadge";
 
 interface SetOption {
   id: string;
@@ -62,6 +63,11 @@ export default function CardsExplorerPage() {
     "NM" | "LP" | "MP" | "HP" | "DMG"
   >("NM");
   const [bulkQty, setBulkQty] = useState(1);
+  const [bulkCustomColId, setBulkCustomColId] = useState("");
+  const [bulkExcludeDecks, setBulkExcludeDecks] = useState(false);
+  const [customCollections, setCustomCollections] = useState<
+    Array<{ id: string; name: string; excludeFromDecks: boolean }>
+  >([]);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -75,6 +81,11 @@ export default function CardsExplorerPage() {
     fetch("/api/cards/sets")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.sets && setSets(d.sets))
+      .catch(() => {});
+
+    fetch("/api/custom-collections")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d?.collections && setCustomCollections(d.collections))
       .catch(() => {});
   }, []);
 
@@ -150,6 +161,8 @@ export default function CardsExplorerPage() {
         variant: bulkVariant,
         condition: bulkCondition,
         isGraded: false,
+        excludeFromDecks: bulkExcludeDecks,
+        customCollectionId: bulkCustomColId || null,
         quantity: bulkQty,
       }));
       const res = await fetch("/api/collection/bulk", {
@@ -403,7 +416,7 @@ export default function CardsExplorerPage() {
                   if (massMode) toggleSelect(card.id);
                   else setSelectedCard(card);
                 }}
-                className="card-surface p-2 text-left flex flex-col gap-2 hover:scale-[1.01] transition-all relative"
+                className="card-surface card-interactive p-2 text-left flex flex-col gap-2 relative"
                 style={
                   isPicked
                     ? {
@@ -487,8 +500,11 @@ export default function CardsExplorerPage() {
                 </div>
 
                 <div className="px-0.5">
-                  <div className="font-semibold text-xs sm:text-sm truncate">
-                    {card.name}
+                  <div className="font-semibold text-xs sm:text-sm truncate flex items-center gap-1">
+                    {card.types && card.types.length > 0 && (
+                      <EnergyOrb type={card.types[0]} size="xs" />
+                    )}
+                    <span className="truncate">{card.name}</span>
                   </div>
                   <div
                     className="text-[11px] truncate"
@@ -603,6 +619,33 @@ export default function CardsExplorerPage() {
                 title="Quantity per selected card"
                 aria-label="Bulk quantity"
               />
+
+              {customCollections.length > 0 && (
+                <select
+                  value={bulkCustomColId}
+                  onChange={(e) => setBulkCustomColId(e.target.value)}
+                  className="rounded-lg border px-2 py-1.5 text-xs max-w-[160px]"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                  aria-label="Target custom collection"
+                >
+                  <option value="">Main Binder</option>
+                  {customCollections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bulkExcludeDecks}
+                  onChange={(e) => setBulkExcludeDecks(e.target.checked)}
+                  className="w-3.5 h-3.5"
+                />
+                <span>No Decks</span>
+              </label>
             </div>
 
             <div className="flex items-center gap-2">

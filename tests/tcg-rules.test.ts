@@ -3,11 +3,13 @@ import {
   calculateMulliganProbability,
   computeCrossDeckOverlaps,
   computeDeckConsistency,
+  evaluateDeckPlayability,
   validateDeck,
   type DeckEntry,
   type FormatRuleConfig,
   type RuleCard,
 } from "@/lib/tcg-rules";
+import fallbackMetaDecks from "@/data/fallback-meta-decks.json";
 
 const UNLIMITED_RULES: FormatRuleConfig = {
   format: "unlimited",
@@ -252,5 +254,48 @@ describe("TCG Rule Validator & Consistency Math", () => {
     expect(overlaps[0].totalUsedAcrossActiveDecks).toBe(7);
     expect(overlaps[0].shortageForSimultaneous).toBe(3);
     expect(overlaps[0].decksUsingCard).toHaveLength(2);
+  });
+
+  it("flags Fire & Water attackers with only Grass Energy as UNPLAYABLE (legal != playable)", () => {
+    const fireMon = makeCard({
+      id: "f1",
+      name: "Charmander",
+      types: ["Fire"],
+      attacks: [{ name: "Ember", cost: ["Fire"], damage: "30", effect: "" }],
+    });
+    const waterMon = makeCard({
+      id: "w1",
+      name: "Squirtle",
+      types: ["Water"],
+      attacks: [{ name: "Water Gun", cost: ["Water"], damage: "20", effect: "" }],
+    });
+    const grassEnergy = makeCard({
+      id: "e-grass",
+      name: "Basic Grass Energy",
+      supertype: "Energy",
+      subtypes: ["Basic"],
+      types: [],
+    });
+
+    const report = evaluateDeckPlayability([
+      { card: fireMon, quantity: 4 },
+      { card: waterMon, quantity: 4 },
+      { card: grassEnergy, quantity: 52 },
+    ]);
+
+    expect(report.status).toBe("unplayable");
+    expect(report.missingEnergyTypes).toContain("Fire");
+    expect(report.missingEnergyTypes).toContain("Water");
+    expect(report.issues.some((i) => i.code === "UNPAYABLE_ATTACK")).toBe(true);
+    expect(report.issues.some((i) => i.code === "EXCESSIVE_ENERGY")).toBe(true);
+  });
+
+  it("ships 10 complete 60-card Popular & Meta decks with play guides", () => {
+    expect(fallbackMetaDecks).toHaveLength(10);
+    for (const d of fallbackMetaDecks) {
+      const total = d.cards.reduce((sum, c) => sum + c.quantity, 0);
+      expect(total).toBe(60);
+      expect(d.playGuide.winCondition.length).toBeGreaterThan(10);
+    }
   });
 });

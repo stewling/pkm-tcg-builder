@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDeterministicDeck,
+  DeckUnviableError,
   type CandidatePoolCard,
 } from "@/lib/ai/deck-generator";
 import { validateDeck, type FormatRuleConfig } from "@/lib/tcg-rules";
@@ -20,6 +21,7 @@ function createSamplePool(): CandidatePoolCard[] {
       supertype: "Pokemon",
       subtypes: ["Basic"],
       types: ["Fire"],
+      attacks: [{ name: "Ember", cost: ["Fire"], damage: "30", effect: "" }],
       roleTags: ["basic_pokemon"],
       ownedUngradedQty: 4,
       alreadyUsedInActiveDecks: false,
@@ -41,6 +43,7 @@ function createSamplePool(): CandidatePoolCard[] {
       supertype: "Pokemon",
       subtypes: ["Basic"],
       types: ["Fire"],
+      attacks: [{ name: "Ember", cost: ["Fire"], damage: "30", effect: "" }],
       roleTags: ["basic_pokemon"],
       ownedUngradedQty: 4,
       alreadyUsedInActiveDecks: false,
@@ -51,6 +54,7 @@ function createSamplePool(): CandidatePoolCard[] {
       supertype: "Pokemon",
       subtypes: ["Basic"],
       types: ["Fire"],
+      attacks: [{ name: "Ember", cost: ["Fire"], damage: "30", effect: "" }],
       roleTags: ["basic_pokemon"],
       ownedUngradedQty: 4,
       alreadyUsedInActiveDecks: false,
@@ -126,6 +130,16 @@ function createSamplePool(): CandidatePoolCard[] {
       alreadyUsedInActiveDecks: false,
     },
     {
+      id: "t-arven",
+      name: "Arven",
+      supertype: "Trainer",
+      subtypes: ["Supporter"],
+      types: [],
+      roleTags: ["pokemon_search"],
+      ownedUngradedQty: 4,
+      alreadyUsedInActiveDecks: false,
+    },
+    {
       id: "e-fire",
       name: "Basic Fire Energy",
       supertype: "Energy",
@@ -172,5 +186,54 @@ describe("Offline Deterministic Deck Builder & Surprise Me", () => {
 
     expect(validation.valid).toBe(true);
     expect(validation.errors).toHaveLength(0);
+    expect(res.playability.status).not.toBe("unplayable");
+  });
+
+  it("refuses to generate a padded junk deck when user owns too few cards", () => {
+    const tinyPool: CandidatePoolCard[] = [
+      {
+        id: "c1",
+        name: "Charmander",
+        supertype: "Pokemon",
+        subtypes: ["Basic"],
+        types: ["Fire"],
+        attacks: [{ name: "Ember", cost: ["Fire"], damage: "30", effect: "" }],
+        ownedUngradedQty: 2,
+        alreadyUsedInActiveDecks: false,
+      },
+      {
+        id: "c2",
+        name: "Squirtle",
+        supertype: "Pokemon",
+        subtypes: ["Basic"],
+        types: ["Water"],
+        attacks: [{ name: "Water Gun", cost: ["Water"], damage: "20", effect: "" }],
+        ownedUngradedQty: 2,
+        alreadyUsedInActiveDecks: false,
+      },
+      {
+        id: "e-grass",
+        name: "Basic Grass Energy",
+        supertype: "Energy",
+        subtypes: ["Basic"],
+        types: [],
+        ownedUngradedQty: 0,
+        alreadyUsedInActiveDecks: false,
+      },
+    ];
+
+    expect(() =>
+      buildDeterministicDeck({
+        pool: tinyPool,
+        formatRules: UNLIMITED_RULES,
+        req: {
+          mode: "custom",
+          format: "unlimited",
+          ownershipMode: "owned_only",
+          assumeUnlimitedBasicEnergy: true,
+          maxMissingAllowed: 0,
+        },
+      })
+    ).toThrow(DeckUnviableError);
   });
 });

@@ -187,6 +187,23 @@ export const cardFingerprints = pgTable("card_fingerprints", {
     .notNull(),
 });
 
+export const customCollections = pgTable(
+  "custom_collections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").default(""),
+    excludeFromDecks: boolean("exclude_from_decks").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("custom_collections_user_id_idx").on(t.userId)]
+);
+
 export const collectionItems = pgTable(
   "collection_items",
   {
@@ -197,9 +214,15 @@ export const collectionItems = pgTable(
     cardId: text("card_id")
       .notNull()
       .references(() => cards.id, { onDelete: "cascade" }),
+    customCollectionId: uuid("custom_collection_id").references(
+      () => customCollections.id,
+      { onDelete: "set null" }
+    ),
     variant: text("variant").notNull().default("normal"), // normal | reverse | holo | firstEdition | promo | stamped
     condition: text("condition").notNull().default("NM"), // NM | LP | MP | HP | DMG
     isGraded: boolean("is_graded").notNull().default(false),
+    isFavorite: boolean("is_favorite").notNull().default(false),
+    excludeFromDecks: boolean("exclude_from_decks").notNull().default(false),
     gradingCompany: text("grading_company"), // ACE | PSA | CGC | BGS | Other
     gradeValue: text("grade_value"), // e.g., 10, 9.5, 9
     quantity: integer("quantity").notNull().default(1),
@@ -213,6 +236,7 @@ export const collectionItems = pgTable(
   (t) => [
     index("collection_user_id_idx").on(t.userId),
     index("collection_user_card_idx").on(t.userId, t.cardId),
+    index("collection_custom_col_idx").on(t.customCollectionId),
   ]
 );
 

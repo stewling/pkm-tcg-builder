@@ -107,10 +107,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
-      <aside
-        className="no-print hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r"
-        style={{ backgroundColor: "var(--surface)" }}
-      >
+      <aside className="no-print hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r glass-bar">
         <div className="p-5 flex items-center gap-3 border-b">
           <img
             src="/icon-192.svg"
@@ -194,10 +191,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Mobile Top Header */}
-      <header
-        className="no-print md:hidden sticky top-0 z-30 border-b px-4 py-2.5 flex items-center justify-between safe-top backdrop-blur"
-        style={{ backgroundColor: "var(--surface)" }}
-      >
+      <header className="no-print md:hidden sticky top-0 z-30 border-b px-4 py-2.5 flex items-center justify-between safe-top glass-bar">
         <Link href="/collection" className="flex items-center gap-2.5">
           <img
             src="/icon-192.svg"
@@ -267,10 +261,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav
-        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 border-t px-2 pt-1.5 safe-bottom"
-        style={{ backgroundColor: "var(--surface)" }}
-      >
+      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 border-t px-2 pt-1.5 safe-bottom glass-bar">
         <div className="grid grid-cols-5 gap-1 items-center max-w-md mx-auto">
           {MOBILE_NAV.map((item) => {
             const Icon = item.icon;
@@ -284,10 +275,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="flex flex-col items-center justify-center py-1"
                 >
                   <span
-                    className="w-12 h-10 rounded-2xl flex items-center justify-center shadow-md"
+                    className="w-12 h-10 rounded-2xl flex items-center justify-center shadow-lg"
                     style={{
-                      backgroundColor: "var(--accent)",
+                      background: "var(--btn-gradient, var(--accent))",
                       color: "var(--accent-fg)",
+                      boxShadow: "0 4px 14px var(--accent-glow)",
                     }}
                   >
                     <Icon className="w-5 h-5" />

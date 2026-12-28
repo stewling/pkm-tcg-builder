@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { cards, cardSets, collectionItems, deckCards, decks, users } from "@/db/schema";
+import {
+  cards,
+  cardSets,
+  collectionItems,
+  customCollections,
+  deckCards,
+  decks,
+  users,
+} from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { toCardThumbUrl } from "@/lib/media-cache";
 import { isBasicEnergy } from "@/lib/role-tagger";
@@ -59,16 +67,19 @@ export async function GET(
       .select({
         cardName: cards.name,
         quantity: collectionItems.quantity,
+        isGraded: collectionItems.isGraded,
+        excludeFromDecks: collectionItems.excludeFromDecks,
+        customColExcludesDecks: customCollections.excludeFromDecks,
       })
       .from(collectionItems)
       .innerJoin(cards, eq(collectionItems.cardId, cards.id))
-      .where(
-        and(
-          eq(collectionItems.userId, viewer.id),
-          eq(collectionItems.isGraded, false)
-        )
-      );
+      .leftJoin(
+        customCollections,
+        eq(collectionItems.customCollectionId, customCollections.id)
+      )
+      .where(eq(collectionItems.userId, viewer.id));
     for (const r of colRows) {
+      if (r.isGraded || r.excludeFromDecks || r.customColExcludesDecks) continue;
       const k = r.cardName.trim().toLowerCase();
       viewerOwned.set(k, (viewerOwned.get(k) ?? 0) + r.quantity);
     }

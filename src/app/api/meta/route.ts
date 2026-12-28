@@ -5,11 +5,17 @@ import {
   cards,
   cardSets,
   collectionItems,
+  customCollections,
   metaDeckCards,
   metaDecks,
+  wishlistItems,
 } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toCardThumbUrl } from "@/lib/media-cache";
+import {
+  getCardHighResRelativePath,
+  toCardThumbUrl,
+  toMediaUrl,
+} from "@/lib/media-cache";
 import { isBasicEnergy } from "@/lib/role-tagger";
 
 export const dynamic = "force-dynamic";
@@ -44,11 +50,24 @@ export async function GET() {
       localId: cards.localId,
       setId: cards.setId,
       setName: cardSets.name,
+      setSeries: cardSets.series,
       ptcgoCode: cardSets.ptcgoCode,
       supertype: cards.supertype,
       subtypes: cards.subtypes,
+      hp: cards.hp,
+      types: cards.types,
+      evolvesFrom: cards.evolvesFrom,
+      abilities: cards.abilities,
+      attacks: cards.attacks,
+      retreatCost: cards.retreatCost,
+      regulationMark: cards.regulationMark,
+      rarity: cards.rarity,
+      roleTags: cards.roleTags,
+      rulesText: cards.rulesText,
       imageSmall: cards.imageSmall,
+      imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
+      localHighResPath: cards.localHighResPath,
     })
     .from(metaDeckCards)
     .leftJoin(cards, eq(metaDeckCards.cardId, cards.id))
@@ -57,27 +76,40 @@ export async function GET() {
 
   // Fetch user's UNGRADED collection only (graded slabs strictly excluded!)
   const ownedUngradedByName = new Map<string, number>();
-  const gradedNames = new Set<string>();
+  const gradedCountByName = new Map<string, number>();
+  const wishCardIds = new Set<string>();
 
   if (user) {
     const colRows = await db
       .select({
         cardName: cards.name,
         isGraded: collectionItems.isGraded,
+        excludeFromDecks: collectionItems.excludeFromDecks,
+        customColExcludesDecks: customCollections.excludeFromDecks,
         quantity: collectionItems.quantity,
       })
       .from(collectionItems)
       .innerJoin(cards, eq(collectionItems.cardId, cards.id))
+      .leftJoin(
+        customCollections,
+        eq(collectionItems.customCollectionId, customCollections.id)
+      )
       .where(eq(collectionItems.userId, user.id));
 
     for (const r of colRows) {
       const k = r.cardName.trim().toLowerCase();
-      if (r.isGraded) {
-        gradedNames.add(k);
+      if (r.isGraded || r.excludeFromDecks || r.customColExcludesDecks) {
+        gradedCountByName.set(k, (gradedCountByName.get(k) ?? 0) + r.quantity);
       } else {
         ownedUngradedByName.set(k, (ownedUngradedByName.get(k) ?? 0) + r.quantity);
       }
     }
+
+    const wishRows = await db
+      .select({ cardId: wishlistItems.cardId })
+      .from(wishlistItems)
+      .where(eq(wishlistItems.userId, user.id));
+    for (const w of wishRows) wishCardIds.add(w.cardId);
   }
 
   const cardsByMeta = new Map<string, typeof allMetaCardRows>();
@@ -110,26 +142,53 @@ export async function GET() {
       ownedTotal += ownedQty;
       const missingQty = Math.max(0, r.quantity - ownedQty);
 
+      const thumbUrl =
+        r.cardId && r.setId
+          ? toCardThumbUrl({
+              setId: r.setId,
+              cardId: r.cardId,
+              localThumbPath: r.localThumbPath,
+              imageSmall: r.imageSmall,
+            })
+          : "/card-placeholder.svg";
+
+      const highResUrl =
+        r.cardId && r.setId && (r.imageLarge || r.imageSmall)
+          ? toMediaUrl(
+              r.localHighResPath ||
+                getCardHighResRelativePath(r.setId, r.cardId)
+            )
+          : thumbUrl;
+
       return {
         cardId: r.cardId,
+        setId: r.setId ?? "",
         name: displayName,
         setName: r.setName ?? r.setCodeFallback ?? "",
+        setSeries: r.setSeries ?? "",
         localId: r.localId ?? r.localIdFallback ?? "",
         ptcgoCode: r.ptcgoCode ?? "",
+        supertype: r.supertype ?? "Pokemon",
+        subtypes: r.subtypes ?? [],
+        hp: r.hp ?? null,
+        types: r.types ?? [],
+        evolvesFrom: r.evolvesFrom ?? null,
+        abilities: r.abilities ?? [],
+        attacks: r.attacks ?? [],
+        retreatCost: r.retreatCost ?? null,
+        regulationMark: r.regulationMark ?? null,
+        rarity: r.rarity ?? null,
+        roleTags: r.roleTags ?? [],
+        rulesText: r.rulesText ?? null,
         quantity: r.quantity,
         roleLabel: r.roleLabel ?? "",
         ownedQty,
+        ownedGraded: gradedCountByName.get(key) ?? 0,
         missingQty,
-        gradedOnlyHint: missingQty > 0 && gradedNames.has(key),
-        thumbUrl:
-          r.cardId && r.setId
-            ? toCardThumbUrl({
-                setId: r.setId,
-                cardId: r.cardId,
-                localThumbPath: r.localThumbPath,
-                imageSmall: r.imageSmall,
-              })
-            : "/card-placeholder.svg",
+        gradedOnlyHint: missingQty > 0 && (gradedCountByName.get(key) ?? 0) > 0,
+        inWishlist: r.cardId ? wishCardIds.has(r.cardId) : false,
+        thumbUrl,
+        highResUrl,
       };
     });
 

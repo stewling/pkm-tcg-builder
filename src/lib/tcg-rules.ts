@@ -56,6 +56,29 @@ export interface DeckConsistencyStats {
   averageAttackEnergyCost: number;
 }
 
+export interface PlayabilityIssue {
+  code:
+    | "UNPAYABLE_ATTACK"
+    | "EXCESSIVE_ENERGY"
+    | "TOO_LITTLE_ENERGY"
+    | "LOW_POKEMON_COUNT"
+    | "LOW_BASIC_COUNT"
+    | "LOW_TRAINER_SUPPORT"
+    | "LOW_DRAW_SEARCH"
+    | "TOO_MANY_ENERGY_TYPES";
+  severity: "blocker" | "warning";
+  message: string;
+}
+
+export interface DeckPlayabilityReport {
+  status: "strong" | "playable_with_caveats" | "unplayable";
+  score: number; // 0..100
+  providedEnergyTypes: string[];
+  requiredEnergyTypes: string[];
+  missingEnergyTypes: string[];
+  issues: PlayabilityIssue[];
+}
+
 export interface CardOverlapAlert {
   cardId: string;
   cardName: string;
@@ -410,6 +433,239 @@ export function computeDeckConsistency(entries: DeckEntry[]): DeckConsistencySta
     ),
     averageAttackEnergyCost:
       attackSamples > 0 ? Number((attackCostSum / attackSamples).toFixed(2)) : 0,
+  };
+}
+
+const COLORED_ENERGY_TYPES = [
+  "Grass",
+  "Fire",
+  "Water",
+  "Lightning",
+  "Psychic",
+  "Fighting",
+  "Darkness",
+  "Metal",
+  "Fairy",
+] as const;
+
+/**
+ * Infers which colored Energy types an Energy card provides (or "Any" for Rainbow/Luminous/Prism/etc.).
+ */
+export function getProvidedEnergyTypes(card: RuleCard): string[] {
+  if (card.supertype.toLowerCase() !== "energy") return [];
+  const nameL = card.name.toLowerCase();
+  const textL = (card.rulesText ?? "").toLowerCase();
+
+  if (
+    /rainbow|luminous|aurora|prism|legacy|unit|reversal|neo upper|mist/.test(nameL) ||
+    /every type of energy|any type of energy/.test(textL)
+  ) {
+    return ["Any"];
+  }
+
+  const found: string[] = [];
+  for (const t of COLORED_ENERGY_TYPES) {
+    if (nameL.includes(t.toLowerCase())) {
+      found.push(t);
+    }
+  }
+  if (found.length > 0) return found;
+  return ["Colorless"];
+}
+
+/**
+ * Evaluates whether a 60-card deck is actually PLAYABLE & WORKABLE (not just technically legal!).
+ * Catches:
+ *  - Pokemon whose attacks require Energy types absent from the deck (e.g. Fire/Water attackers with only Grass Energy)
+ *  - Decks padded with excessive Basic Energy (> 22 Energy)
+ *  - Decks with too few Pokemon, too few Basics, or virtually no Trainers/Draw support
+ */
+export function evaluateDeckPlayability(
+  entries: DeckEntry[]
+): DeckPlayabilityReport {
+  const stats = computeDeckConsistency(entries);
+  const issues: PlayabilityIssue[] = [];
+  let score = 100;
+
+  const providedSet = new Set<string>();
+  let hasAnyTypeEnergy = false;
+  for (const e of entries) {
+    if (e.quantity <= 0) continue;
+    for (const t of getProvidedEnergyTypes(e.card)) {
+      if (t === "Any") hasAnyTypeEnergy = true;
+      else providedSet.add(t);
+    }
+  }
+
+  const requiredSet = new Set<string>();
+  const unpayablePokemon: Array<{ name: string; neededTypes: string[] }> = [];
+
+  for (const e of entries) {
+    if (e.quantity <= 0 || e.card.supertype.toLowerCase() !== "pokemon") continue;
+    const attacks = e.card.attacks ?? [];
+    if (attacks.length === 0) continue;
+
+    let hasAtLeastOnePayableAttack = false;
+    const missingForThisPokemon = new Set<string>();
+
+    for (const atk of attacks) {
+      const coloredCosts = (atk.cost ?? []).filter((c) =>
+        COLORED_ENERGY_TYPES.some((t) => t.toLowerCase() === c.toLowerCase())
+      );
+      for (const c of coloredCosts) {
+        const canonical =
+          COLORED_ENERGY_TYPES.find((t) => t.toLowerCase() === c.toLowerCase()) ?? c;
+        requiredSet.add(canonical);
+      }
+
+      const canPay =
+        hasAnyTypeEnergy ||
+        coloredCosts.every((c) =>
+          Array.from(providedSet).some((p) => p.toLowerCase() === c.toLowerCase())
+        );
+
+      if (canPay) {
+        hasAtLeastOnePayableAttack = true;
+      } else {
+        for (const c of coloredCosts) {
+          const canonical =
+            COLORED_ENERGY_TYPES.find((t) => t.toLowerCase() === c.toLowerCase()) ?? c;
+          if (!providedSet.has(canonical)) missingForThisPokemon.add(canonical);
+        }
+      }
+    }
+
+    if (!hasAtLeastOnePayableAttack && missingForThisPokemon.size > 0) {
+      unpayablePokemon.push({
+        name: e.card.name,
+        neededTypes: Array.from(missingForThisPokemon),
+      });
+    }
+  }
+
+  const missingEnergyTypes = hasAnyTypeEnergy
+    ? []
+    : Array.from(requiredSet).filter((t) => !providedSet.has(t));
+
+  if (unpayablePokemon.length > 0) {
+    const sample = unpayablePokemon
+      .slice(0, 4)
+      .map((p) => `${p.name} (needs ${p.neededTypes.join("/")})`)
+      .join(", ");
+    issues.push({
+      code: "UNPAYABLE_ATTACK",
+      severity: "blocker",
+      message: `Unusable attackers — ${sample} cannot pay for their attacks because this deck has no ${missingEnergyTypes.join(" / ")} Energy.`,
+    });
+    score -= 45;
+  }
+
+  // Excessive Basic/Total Energy padding check
+  if (stats.energyCount > 24) {
+    issues.push({
+      code: "EXCESSIVE_ENERGY",
+      severity: "blocker",
+      message: `Deck is overloaded with ${stats.energyCount} Energy cards (healthy decks run 8–20). It would constantly draw dead hands.`,
+    });
+    score -= 40;
+  } else if (stats.energyCount > 20) {
+    issues.push({
+      code: "EXCESSIVE_ENERGY",
+      severity: "warning",
+      message: `Deck runs ${stats.energyCount} Energy cards (most playable decks perform best around 8–18 Energy).`,
+    });
+    score -= 12;
+  }
+
+  if (stats.energyCount < 6 && stats.averageAttackEnergyCost > 0.5) {
+    issues.push({
+      code: "TOO_LITTLE_ENERGY",
+      severity: "blocker",
+      message: `Only ${stats.energyCount} Energy cards — not enough to power attacks reliably.`,
+    });
+    score -= 35;
+  }
+
+  // Minimum playable Pokemon & Basics
+  if (stats.pokemonCount < 8) {
+    issues.push({
+      code: "LOW_POKEMON_COUNT",
+      severity: "blocker",
+      message: `Only ${stats.pokemonCount} Pokémon in the deck — too few attackers to survive a 6-Prize game.`,
+    });
+    score -= 35;
+  }
+
+  if (stats.basicPokemonCount < 5) {
+    issues.push({
+      code: "LOW_BASIC_COUNT",
+      severity: "blocker",
+      message: `Only ${stats.basicPokemonCount} Basic Pokémon (${stats.mulliganChancePercent}% mulligan chance) — too inconsistent to start games.`,
+    });
+    score -= 30;
+  } else if (stats.basicPokemonCount < 8) {
+    issues.push({
+      code: "LOW_BASIC_COUNT",
+      severity: "warning",
+      message: `Only ${stats.basicPokemonCount} Basic Pokémon (${stats.mulliganChancePercent}% mulligan chance). Aim for 8–14 Basics.`,
+    });
+    score -= 10;
+  }
+
+  // Trainer & Draw/Search consistency check
+  if (stats.trainerCount < 8) {
+    issues.push({
+      code: "LOW_TRAINER_SUPPORT",
+      severity: "blocker",
+      message: `Only ${stats.trainerCount} Trainer cards — a playable deck needs Trainers to search Pokémon, draw cards, and recover.`,
+    });
+    score -= 35;
+  } else if (stats.trainerCount < 18) {
+    issues.push({
+      code: "LOW_TRAINER_SUPPORT",
+      severity: "warning",
+      message: `Light on Trainers (${stats.trainerCount}) — adding more draw & search Trainers will make this deck much smoother.`,
+    });
+    score -= 12;
+  }
+
+  if (stats.drawAndSearchCount < 4) {
+    issues.push({
+      code: "LOW_DRAW_SEARCH",
+      severity: "warning",
+      message: `Only ${stats.drawAndSearchCount} Draw/Search cards — hands may stall out mid-game.`,
+    });
+    score -= 15;
+  }
+
+  // Too many colored Energy types check
+  const coloredProvided = Array.from(providedSet).filter((t) => t !== "Colorless");
+  if (coloredProvided.length >= 3 && !hasAnyTypeEnergy) {
+    issues.push({
+      code: "TOO_MANY_ENERGY_TYPES",
+      severity: "warning",
+      message: `Deck splits across ${coloredProvided.length} Energy types (${coloredProvided.join(", ")}), which can make drawing the right Energy clunky.`,
+    });
+    score -= 15;
+  }
+
+  const clampedScore = Math.max(0, Math.min(100, score));
+  const hasBlocker = issues.some((i) => i.severity === "blocker");
+  const status: DeckPlayabilityReport["status"] = hasBlocker
+    ? "unplayable"
+    : issues.length > 0
+      ? "playable_with_caveats"
+      : "strong";
+
+  return {
+    status,
+    score: clampedScore,
+    providedEnergyTypes: hasAnyTypeEnergy
+      ? ["Any", ...Array.from(providedSet)]
+      : Array.from(providedSet),
+    requiredEnergyTypes: Array.from(requiredSet),
+    missingEnergyTypes,
+    issues,
   };
 }
 

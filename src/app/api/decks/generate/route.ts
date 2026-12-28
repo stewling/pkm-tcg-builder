@@ -5,6 +5,7 @@ import { db } from "@/db";
 import {
   cards,
   collectionItems,
+  customCollections,
   deckCards,
   decks,
   formatRules,
@@ -14,6 +15,7 @@ import {
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { checkAiGuardrails, logAiUsage } from "@/lib/ai/guardrails";
 import {
+  DeckUnviableError,
   generateHybridDeck,
   type CandidatePoolCard,
 } from "@/lib/ai/deck-generator";
@@ -72,22 +74,25 @@ export async function POST(req: NextRequest) {
     bannedCardIds: ruleRow?.bannedCardIds ?? fb.bannedCardIds,
   };
 
-  // Load user's strictly UNGRADED playable cards (graded slabs NEVER included!)
+  // Load user's strictly PLAYABLE cards (excludes graded slabs, per-card collector locks, AND excluded custom collections!)
   const ownedRows = await db
     .select({
       cardId: collectionItems.cardId,
       quantity: collectionItems.quantity,
+      isGraded: collectionItems.isGraded,
+      excludeFromDecks: collectionItems.excludeFromDecks,
+      customColExcludesDecks: customCollections.excludeFromDecks,
     })
     .from(collectionItems)
-    .where(
-      and(
-        eq(collectionItems.userId, user.id),
-        eq(collectionItems.isGraded, false)
-      )
-    );
+    .leftJoin(
+      customCollections,
+      eq(collectionItems.customCollectionId, customCollections.id)
+    )
+    .where(eq(collectionItems.userId, user.id));
 
   const ownedByCardId = new Map<string, number>();
   for (const r of ownedRows) {
+    if (r.isGraded || r.excludeFromDecks || r.customColExcludesDecks) continue;
     ownedByCardId.set(r.cardId, (ownedByCardId.get(r.cardId) ?? 0) + r.quantity);
   }
 
@@ -231,27 +236,42 @@ export async function POST(req: NextRequest) {
         : "deck_generate";
   const guard = await checkAiGuardrails(user.id, actionType);
 
-  const generated = await generateHybridDeck({
-    pool: Array.from(poolRowsMap.values()),
-    formatRules: activeRules,
-    req: {
-      mode: input.mode,
-      format: input.format,
-      ownershipMode: input.ownershipMode,
-      assumeUnlimitedBasicEnergy: user.assumeUnlimitedBasicEnergy,
-      maxMissingAllowed: input.maxMissingAllowed,
-      focusType: input.focusType,
-      focusPokemon: input.focusPokemon,
-      focusMoveOrMechanic: input.focusMoveOrMechanic,
-      playstyle: input.playstyle,
-      freePrompt: input.freePrompt,
-      surpriseStyle: input.surpriseStyle,
-      baseMetaDeckName,
-      baseMetaCardNames,
-    },
-    apiKey: guard.allowed ? guard.apiKey : null,
-    aiUnavailableReason: guard.reason,
-  });
+  let generated;
+  try {
+    generated = await generateHybridDeck({
+      pool: Array.from(poolRowsMap.values()),
+      formatRules: activeRules,
+      req: {
+        mode: input.mode,
+        format: input.format,
+        ownershipMode: input.ownershipMode,
+        assumeUnlimitedBasicEnergy: user.assumeUnlimitedBasicEnergy,
+        maxMissingAllowed: input.maxMissingAllowed,
+        focusType: input.focusType,
+        focusPokemon: input.focusPokemon,
+        focusMoveOrMechanic: input.focusMoveOrMechanic,
+        playstyle: input.playstyle,
+        freePrompt: input.freePrompt,
+        surpriseStyle: input.surpriseStyle,
+        baseMetaDeckName,
+        baseMetaCardNames,
+      },
+      apiKey: guard.allowed ? guard.apiKey : null,
+      aiUnavailableReason: guard.reason,
+    });
+  } catch (err) {
+    if (err instanceof DeckUnviableError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          reasons: err.reasons,
+          unviable: true,
+        },
+        { status: 422 }
+      );
+    }
+    throw err;
+  }
 
   if (generated.tokensUsed && guard.allowed) {
     await logAiUsage({
@@ -314,6 +334,7 @@ export async function POST(req: NextRequest) {
     {
       deck: savedDeck,
       engine: generated.engine,
+      playability: generated.playability,
       aiNotice: generated.aiNotice ?? null,
     },
     { status: 201 }

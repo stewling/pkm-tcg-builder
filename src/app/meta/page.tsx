@@ -12,20 +12,42 @@ import {
 } from "lucide-react";
 import { UkSinglesLinks } from "@/components/UkSinglesLinks";
 import { PlayGuidePanel } from "@/components/PlayGuidePanel";
-import type { DeckPlayGuide } from "@/db/schema";
+import {
+  CardDetailModal,
+  type ExplorerCard,
+} from "@/components/CardDetailModal";
+import { EnergyOrb } from "@/components/EnergyBadge";
+import type { CardAbility, CardAttack, DeckPlayGuide } from "@/db/schema";
 
 interface MetaDeckCard {
   cardId: string | null;
+  setId: string;
   name: string;
   setName: string;
+  setSeries: string;
   localId: string;
   ptcgoCode: string;
+  supertype: string;
+  subtypes: string[];
+  hp: number | null;
+  types: string[];
+  evolvesFrom: string | null;
+  abilities: CardAbility[];
+  attacks: CardAttack[];
+  retreatCost: number | null;
+  regulationMark: string | null;
+  rarity: string | null;
+  roleTags: string[];
+  rulesText: string | null;
   quantity: number;
   roleLabel: string;
   ownedQty: number;
+  ownedGraded: number;
   missingQty: number;
   gradedOnlyHint: boolean;
+  inWishlist: boolean;
   thumbUrl: string;
+  highResUrl: string;
 }
 
 interface MetaDeckRow {
@@ -52,13 +74,48 @@ export default function MetaDecksPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [inspectCard, setInspectCard] = useState<ExplorerCard | null>(null);
 
-  useEffect(() => {
+  const loadMeta = () => {
     fetch("/api/meta")
       .then((r) => (r.ok ? r.json() : { decks: [] }))
       .then((d) => setDecks(d.decks ?? []))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadMeta();
   }, []);
+
+  const openCardModal = (c: MetaDeckCard) => {
+    if (!c.cardId) return;
+    setInspectCard({
+      id: c.cardId,
+      setId: c.setId,
+      setName: c.setName,
+      setSeries: c.setSeries,
+      ptcgoCode: c.ptcgoCode,
+      localId: c.localId,
+      name: c.name,
+      supertype: c.supertype,
+      subtypes: c.subtypes,
+      hp: c.hp,
+      types: c.types,
+      evolvesFrom: c.evolvesFrom,
+      abilities: c.abilities,
+      attacks: c.attacks,
+      retreatCost: c.retreatCost,
+      regulationMark: c.regulationMark,
+      rarity: c.rarity,
+      roleTags: c.roleTags,
+      rulesText: c.rulesText,
+      thumbUrl: c.thumbUrl,
+      highResUrl: c.highResUrl,
+      ownedUngraded: c.ownedQty,
+      ownedGraded: c.ownedGraded,
+      inWishlist: c.inWishlist,
+    });
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -251,13 +308,13 @@ export default function MetaDecksPage() {
                   style={{ backgroundColor: "var(--surface-2)" }}
                 >
                   <div
-                    className="h-full rounded-full transition-all"
+                    className={`h-full rounded-full transition-all ${
+                      deck.missingTotal === 0 ? "" : "progress-glow"
+                    }`}
                     style={{
                       width: `${deck.completionPercent}%`,
                       backgroundColor:
-                        deck.missingTotal === 0
-                          ? "var(--success)"
-                          : "var(--accent)",
+                        deck.missingTotal === 0 ? "var(--success)" : undefined,
                     }}
                   />
                 </div>
@@ -305,22 +362,47 @@ export default function MetaDecksPage() {
                               className="p-3 rounded-xl space-y-2 text-xs"
                               style={{ backgroundColor: "var(--surface-2)" }}
                             >
-                              <div className="flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openCardModal(c)}
+                                disabled={!c.cardId}
+                                className="w-full flex items-center gap-2.5 text-left hover:opacity-85 transition-opacity disabled:cursor-default"
+                                title={
+                                  c.cardId
+                                    ? "Tap to inspect card attacks, abilities & add to binder/wishlist"
+                                    : "Card not yet linked to UK catalog"
+                                }
+                              >
                                 <img
                                   src={c.thumbUrl}
                                   alt={c.name}
-                                  className="w-10 rounded shrink-0"
+                                  className="w-11 aspect-[245/342] rounded object-cover shrink-0 shadow"
                                 />
-                                <div className="min-w-0">
-                                  <div className="font-bold">
-                                    Need {c.missingQty}× {c.name}{" "}
-                                    <span className="opacity-65 font-normal">
-                                      (have {c.ownedQty}/{c.quantity})
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                    {c.types && c.types.length > 0 && (
+                                      <EnergyOrb type={c.types[0]} size="xs" />
+                                    )}
+                                    <span>
+                                      Need {c.missingQty}×{" "}
+                                      <span
+                                        className={
+                                          c.cardId
+                                            ? "underline decoration-dotted"
+                                            : ""
+                                        }
+                                      >
+                                        {c.name}
+                                      </span>{" "}
+                                      <span className="opacity-65 font-normal">
+                                        (have {c.ownedQty}/{c.quantity})
+                                      </span>
                                     </span>
                                   </div>
                                   <div className="opacity-70 text-[11px]">
                                     {c.roleLabel}
                                     {c.setName ? ` · ${c.setName}` : ""}
+                                    {c.cardId ? " · Tap to view card" : ""}
                                   </div>
                                   {c.gradedOnlyHint && (
                                     <div
@@ -331,7 +413,7 @@ export default function MetaDecksPage() {
                                     </div>
                                   )}
                                 </div>
-                              </div>
+                              </button>
                               <UkSinglesLinks
                                 card={{
                                   name: c.name,
@@ -350,20 +432,28 @@ export default function MetaDecksPage() {
                     {owned.length > 0 && (
                       <div className="space-y-1.5">
                         <h3 className="text-sm font-bold">
-                          Cards You Already Own ({owned.length} slots complete)
+                          Cards You Already Own ({owned.length} slots complete — tap any card to inspect)
                         </h3>
                         <div className="flex flex-wrap gap-1.5">
                           {owned.map((c, idx) => (
-                            <span
+                            <button
+                              type="button"
                               key={`${deck.id}-own-${idx}`}
-                              className="text-xs px-2.5 py-1 rounded-lg border"
+                              onClick={() => openCardModal(c)}
+                              disabled={!c.cardId}
+                              className="text-xs px-2.5 py-1 rounded-lg border hover:opacity-85 transition-opacity inline-flex items-center gap-1.5"
                               style={{
                                 backgroundColor: "rgba(16,185,129,0.12)",
                                 borderColor: "var(--success)",
                               }}
                             >
-                              {c.quantity}× {c.name}
-                            </span>
+                              {c.types && c.types.length > 0 && (
+                                <EnergyOrb type={c.types[0]} size="xs" />
+                              )}
+                              <span>
+                                {c.quantity}× {c.name}
+                              </span>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -374,6 +464,14 @@ export default function MetaDecksPage() {
             );
           })}
         </div>
+      )}
+
+      {inspectCard && (
+        <CardDetailModal
+          card={inspectCard}
+          onClose={() => setInspectCard(null)}
+          onUpdated={loadMeta}
+        />
       )}
     </div>
   );

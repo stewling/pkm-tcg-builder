@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   Copy,
   Heart,
+  LayoutGrid,
+  LayoutList,
   Minus,
   Plus,
   Printer,
@@ -22,10 +24,17 @@ import { OverlapWarningBanner } from "@/components/OverlapWarningBanner";
 import { PlayGuidePanel } from "@/components/PlayGuidePanel";
 import { OpeningHandSim } from "@/components/OpeningHandSim";
 import { UkSinglesLinks } from "@/components/UkSinglesLinks";
-import type { DeckPlayGuide } from "@/db/schema";
+import {
+  CardDetailModal,
+  type ExplorerCard,
+} from "@/components/CardDetailModal";
+import { EnergyOrb } from "@/components/EnergyBadge";
+import { HoloCard, isCardHolographic } from "@/components/HoloCard";
+import type { CardAbility, CardAttack, DeckPlayGuide } from "@/db/schema";
 import type {
   CardOverlapAlert,
   DeckConsistencyStats,
+  DeckPlayabilityReport,
   DeckValidationResult,
 } from "@/lib/tcg-rules";
 
@@ -38,11 +47,20 @@ interface DeckCardRow {
   localId: string;
   setId: string;
   setName: string;
+  setSeries?: string;
   ptcgoCode: string | null;
   supertype: string;
   subtypes: string[];
+  types?: string[];
+  hp?: number | null;
   evolvesFrom?: string | null;
+  abilities?: CardAbility[];
+  attacks?: CardAttack[];
+  regulationMark?: string | null;
+  roleTags?: string[];
+  rulesText?: string | null;
   thumbUrl: string;
+  highResUrl?: string;
   ownedUngraded: number;
   missingQty: number;
   gradedOnlyNotice: string | null;
@@ -66,6 +84,7 @@ interface DeckDetailPayload {
   cards: DeckCardRow[];
   validation: DeckValidationResult;
   consistency: DeckConsistencyStats;
+  playability: DeckPlayabilityReport;
   overlapAlerts: CardOverlapAlert[];
   ptcglExport: string;
 }
@@ -84,6 +103,35 @@ export default function DeckDetailPage({
   const [copiedShare, setCopiedShare] = useState(false);
   const [tipsLoading, setTipsLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [deckViewMode, setDeckViewMode] = useState<"list" | "spread">("list");
+  const [inspectCard, setInspectCard] = useState<ExplorerCard | null>(null);
+
+  const openInspectModal = (c: DeckCardRow) => {
+    setInspectCard({
+      id: c.cardId,
+      setId: c.setId,
+      setName: c.setName,
+      setSeries: c.setSeries ?? "",
+      ptcgoCode: c.ptcgoCode,
+      localId: c.localId,
+      name: c.name,
+      supertype: c.supertype,
+      subtypes: c.subtypes ?? [],
+      hp: c.hp ?? null,
+      types: c.types ?? [],
+      evolvesFrom: c.evolvesFrom ?? null,
+      abilities: c.abilities ?? [],
+      attacks: c.attacks ?? [],
+      retreatCost: null,
+      regulationMark: c.regulationMark ?? null,
+      rarity: null,
+      roleTags: c.roleTags ?? [],
+      rulesText: c.rulesText ?? null,
+      thumbUrl: c.thumbUrl,
+      highResUrl: c.highResUrl || c.thumbUrl,
+      ownedUngraded: c.ownedUngraded,
+    });
+  };
 
   // Quick add card search
   const [searchQ, setSearchQ] = useState("");
@@ -227,7 +275,15 @@ export default function DeckDetailPage({
     );
   }
 
-  const { deck, cards, validation, consistency, overlapAlerts, ptcglExport } = data;
+  const {
+    deck,
+    cards,
+    validation,
+    consistency,
+    playability,
+    overlapAlerts,
+    ptcglExport,
+  } = data;
   const missingCards = cards.filter((c) => c.missingQty > 0);
   const grouped = {
     Pokemon: cards.filter((c) => c.supertype.toLowerCase() === "pokemon"),
@@ -418,6 +474,45 @@ export default function DeckDetailPage({
           </div>
         </div>
 
+        {/* Playability Warning Banner (Legal != Playable!) */}
+        {playability && playability.issues.length > 0 && (
+          <div
+            className="rounded-xl border p-3.5 space-y-1.5 text-xs"
+            style={{
+              backgroundColor:
+                playability.status === "unplayable"
+                  ? "rgba(239,68,68,0.12)"
+                  : "rgba(245,158,11,0.12)",
+              borderColor:
+                playability.status === "unplayable"
+                  ? "var(--danger)"
+                  : "var(--warning)",
+            }}
+          >
+            <div
+              className="font-bold flex items-center justify-between gap-2"
+              style={{
+                color:
+                  playability.status === "unplayable"
+                    ? "var(--danger)"
+                    : "var(--warning)",
+              }}
+            >
+              <span>
+                {playability.status === "unplayable"
+                  ? "Playability Problem — This deck won't work well in a real game"
+                  : "Playability Caveats — Legal, but could play smoother"}
+              </span>
+              <span>Score: {playability.score}/100</span>
+            </div>
+            <ul className="list-disc pl-4 space-y-0.5">
+              {playability.issues.map((issue, i) => (
+                <li key={i}>{issue.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* Rule Errors & Warnings */}
         {(validation.errors.length > 0 || validation.warnings.length > 0) && (
           <div className="space-y-1.5 pt-2">
@@ -488,8 +583,12 @@ export default function DeckDetailPage({
                 style={{ backgroundColor: "var(--surface-2)" }}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-bold">
+                  <button
+                    type="button"
+                    onClick={() => openInspectModal(c)}
+                    className="text-left hover:opacity-80 transition-opacity"
+                  >
+                    <span className="font-bold underline decoration-dotted">
                       Need {c.missingQty}× {c.name}
                     </span>{" "}
                     <span className="opacity-70">
@@ -503,7 +602,7 @@ export default function DeckDetailPage({
                         {c.gradedOnlyNotice}
                       </div>
                     )}
-                  </div>
+                  </button>
                 </div>
                 <UkSinglesLinks
                   card={{
@@ -523,9 +622,51 @@ export default function DeckDetailPage({
       {/* Deck Editor Card List */}
       <section className="card-surface p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-base font-bold">
-            Decklist ({validation.totalCards} / 60)
-          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-base font-bold">
+              Decklist ({validation.totalCards} / 60)
+            </h2>
+
+            <div
+              className="inline-flex rounded-xl p-0.5 border"
+              style={{ backgroundColor: "var(--surface-2)" }}
+              role="group"
+              aria-label="Decklist view mode"
+            >
+              <button
+                type="button"
+                onClick={() => setDeckViewMode("list")}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                style={{
+                  backgroundColor:
+                    deckViewMode === "list" ? "var(--accent)" : "transparent",
+                  color:
+                    deckViewMode === "list"
+                      ? "var(--accent-fg)"
+                      : "var(--text)",
+                }}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeckViewMode("spread")}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                style={{
+                  backgroundColor:
+                    deckViewMode === "spread" ? "var(--accent)" : "transparent",
+                  color:
+                    deckViewMode === "spread"
+                      ? "var(--accent-fg)"
+                      : "var(--text)",
+                }}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Visual Spread</span>
+              </button>
+            </div>
+          </div>
 
           {/* Quick Add Card Search */}
           <div className="relative sm:w-72">
@@ -573,57 +714,163 @@ export default function DeckDetailPage({
               <div className="text-xs font-bold uppercase tracking-wide opacity-75">
                 {groupName} ({groupSum})
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {list.map((c) => (
-                  <div
-                    key={c.cardId}
-                    className="p-2.5 rounded-xl flex items-center gap-2.5 text-xs"
-                    style={{ backgroundColor: "var(--surface-2)" }}
-                  >
-                    <img
-                      src={c.thumbUrl}
-                      alt={c.name}
-                      className="w-10 aspect-[245/342] rounded object-cover shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold truncate">{c.name}</div>
-                      <div className="opacity-70 truncate text-[11px]">
-                        {c.setName} #{c.localId}
-                        {c.roleLabel ? ` · ${c.roleLabel}` : ""}
-                      </div>
-                      {c.missingQty > 0 && (
-                        <span
-                          className="text-[10px] font-bold"
-                          style={{ color: "var(--warning)" }}
+              {deckViewMode === "spread" ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                  {list.map((c) => {
+                    const holo = isCardHolographic({
+                      name: c.name,
+                      subtypes: c.subtypes,
+                    });
+                    return (
+                      <div
+                        key={c.cardId}
+                        className="rounded-xl p-2 flex flex-col gap-2 border"
+                        style={{ backgroundColor: "var(--surface-2)" }}
+                      >
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => openInspectModal(c)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openInspectModal(c);
+                            }
+                          }}
+                          className="cursor-pointer"
+                          title="Tap to inspect card details"
                         >
-                          Missing {c.missingQty}
+                          <HoloCard
+                            src={c.thumbUrl}
+                            alt={c.name}
+                            holo={holo}
+                            tiltMax={9}
+                            className="w-full aspect-[245/342] rounded-lg"
+                          >
+                            <span
+                              className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-xs font-extrabold shadow-lg ring-2 ring-white/80"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                              }}
+                            >
+                              ×{c.quantity}
+                            </span>
+                            {c.missingQty > 0 && (
+                              <span
+                                className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-md"
+                                style={{
+                                  backgroundColor: "#f59e0b",
+                                  color: "#1c1917",
+                                }}
+                              >
+                                Need {c.missingQty}
+                              </span>
+                            )}
+                          </HoloCard>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <div className="min-w-0 flex items-center gap-1">
+                            {c.types && c.types.length > 0 && (
+                              <EnergyOrb type={c.types[0]} size="xs" />
+                            )}
+                            <span className="font-bold text-xs truncate">
+                              {c.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              onClick={() => updateCardQty(c.cardId, -1)}
+                              className="w-6 h-6 rounded border flex items-center justify-center"
+                              style={{ backgroundColor: "var(--surface)" }}
+                              aria-label="Remove one"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => updateCardQty(c.cardId, 1)}
+                              className="w-6 h-6 rounded border flex items-center justify-center"
+                              style={{ backgroundColor: "var(--surface)" }}
+                              aria-label="Add one"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {list.map((c) => (
+                    <div
+                      key={c.cardId}
+                      className="p-2.5 rounded-xl flex items-center gap-2.5 text-xs"
+                      style={{ backgroundColor: "var(--surface-2)" }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openInspectModal(c)}
+                        className="shrink-0 rounded overflow-hidden hover:scale-[1.04] transition-transform"
+                        title="Tap to inspect card details"
+                      >
+                        <img
+                          src={c.thumbUrl}
+                          alt={c.name}
+                          className="w-10 aspect-[245/342] rounded object-cover"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openInspectModal(c)}
+                        className="flex-1 min-w-0 text-left hover:opacity-85 transition-opacity"
+                      >
+                        <div className="font-bold truncate flex items-center gap-1.5">
+                          {c.types && c.types.length > 0 && (
+                            <EnergyOrb type={c.types[0]} size="xs" />
+                          )}
+                          <span className="truncate">{c.name}</span>
+                        </div>
+                        <div className="opacity-70 truncate text-[11px]">
+                          {c.setName} #{c.localId}
+                          {c.roleLabel ? ` · ${c.roleLabel}` : ""}
+                        </div>
+                        {c.missingQty > 0 && (
+                          <span
+                            className="text-[10px] font-bold"
+                            style={{ color: "var(--warning)" }}
+                          >
+                            Missing {c.missingQty}
+                          </span>
+                        )}
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => updateCardQty(c.cardId, -1)}
+                          className="w-7 h-7 rounded-lg border flex items-center justify-center"
+                          style={{ backgroundColor: "var(--surface)" }}
+                          aria-label="Remove one"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="w-6 text-center font-bold">
+                          {c.quantity}
                         </span>
-                      )}
+                        <button
+                          onClick={() => updateCardQty(c.cardId, 1)}
+                          className="w-7 h-7 rounded-lg border flex items-center justify-center"
+                          style={{ backgroundColor: "var(--surface)" }}
+                          aria-label="Add one"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        onClick={() => updateCardQty(c.cardId, -1)}
-                        className="w-7 h-7 rounded-lg border flex items-center justify-center"
-                        style={{ backgroundColor: "var(--surface)" }}
-                        aria-label="Remove one"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="w-6 text-center font-bold">
-                        {c.quantity}
-                      </span>
-                      <button
-                        onClick={() => updateCardQty(c.cardId, 1)}
-                        className="w-7 h-7 rounded-lg border flex items-center justify-center"
-                        style={{ backgroundColor: "var(--surface)" }}
-                        aria-label="Add one"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
@@ -681,6 +928,13 @@ export default function DeckDetailPage({
           thumbUrl: c.thumbUrl,
         }))}
       />
+      {inspectCard && (
+        <CardDetailModal
+          card={inspectCard}
+          onClose={() => setInspectCard(null)}
+          onUpdated={loadDeck}
+        />
+      )}
     </div>
   );
 }

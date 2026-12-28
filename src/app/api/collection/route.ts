@@ -2,9 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, desc, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/db";
-import { cards, cardSets, collectionItems, wishlistItems } from "@/db/schema";
+import {
+  cards,
+  cardSets,
+  collectionItems,
+  customCollections,
+  wishlistItems,
+} from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
-import { toCardThumbUrl } from "@/lib/media-cache";
+import {
+  getCardHighResRelativePath,
+  toCardThumbUrl,
+  toMediaUrl,
+} from "@/lib/media-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +25,9 @@ const addCollectionSchema = z.object({
     .default("normal"),
   condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).default("NM"),
   isGraded: z.boolean().default(false),
+  isFavorite: z.boolean().default(false),
+  excludeFromDecks: z.boolean().default(false),
+  customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
   quantity: z.number().int().min(1).max(999).default(1),
@@ -31,6 +44,9 @@ const patchCollectionSchema = z.object({
     .optional(),
   condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).optional(),
   isGraded: z.boolean().optional(),
+  isFavorite: z.boolean().optional(),
+  excludeFromDecks: z.boolean().optional(),
+  customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
   forTradeQty: z.number().int().min(0).max(999).optional(),
@@ -46,12 +62,18 @@ export async function GET(req: NextRequest) {
   const q = (sp.get("q") ?? "").trim();
   const setId = (sp.get("setId") ?? "").trim();
   const gradedFilter = sp.get("graded"); // "true" | "false" | null
+  const favoritesOnly = sp.get("favorites") === "true";
+  const customCollectionId = (sp.get("customCollectionId") ?? "").trim();
   const binderTag = (sp.get("binderTag") ?? "").trim();
 
   const conditions = [eq(collectionItems.userId, user.id)];
   if (setId) conditions.push(eq(cards.setId, setId));
   if (gradedFilter === "true") conditions.push(eq(collectionItems.isGraded, true));
   if (gradedFilter === "false") conditions.push(eq(collectionItems.isGraded, false));
+  if (favoritesOnly) conditions.push(eq(collectionItems.isFavorite, true));
+  if (customCollectionId && z.string().uuid().safeParse(customCollectionId).success) {
+    conditions.push(eq(collectionItems.customCollectionId, customCollectionId));
+  }
   if (binderTag) conditions.push(ilike(collectionItems.binderTag, `%${binderTag}%`));
   if (q) {
     const pattern = `%${q}%`;
@@ -60,7 +82,8 @@ export async function GET(req: NextRequest) {
         ilike(cards.name, pattern),
         ilike(cards.localId, pattern),
         ilike(cardSets.name, pattern),
-        ilike(collectionItems.binderTag, pattern)
+        ilike(collectionItems.binderTag, pattern),
+        ilike(customCollections.name, pattern)
       )!
     );
   }
@@ -69,9 +92,14 @@ export async function GET(req: NextRequest) {
     .select({
       id: collectionItems.id,
       cardId: collectionItems.cardId,
+      customCollectionId: collectionItems.customCollectionId,
+      customCollectionName: customCollections.name,
+      customCollectionExcludesDecks: customCollections.excludeFromDecks,
       variant: collectionItems.variant,
       condition: collectionItems.condition,
       isGraded: collectionItems.isGraded,
+      isFavorite: collectionItems.isFavorite,
+      excludeFromDecks: collectionItems.excludeFromDecks,
       gradingCompany: collectionItems.gradingCompany,
       gradeValue: collectionItems.gradeValue,
       quantity: collectionItems.quantity,
@@ -88,44 +116,78 @@ export async function GET(req: NextRequest) {
       ptcgoCode: cardSets.ptcgoCode,
       supertype: cards.supertype,
       subtypes: cards.subtypes,
+      hp: cards.hp,
       types: cards.types,
+      evolvesFrom: cards.evolvesFrom,
+      abilities: cards.abilities,
+      attacks: cards.attacks,
+      retreatCost: cards.retreatCost,
       rarity: cards.rarity,
       regulationMark: cards.regulationMark,
+      roleTags: cards.roleTags,
+      rulesText: cards.rulesText,
       imageSmall: cards.imageSmall,
+      imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
+      localHighResPath: cards.localHighResPath,
     })
     .from(collectionItems)
     .innerJoin(cards, eq(collectionItems.cardId, cards.id))
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .leftJoin(
+      customCollections,
+      eq(collectionItems.customCollectionId, customCollections.id)
+    )
     .where(and(...conditions))
     .orderBy(desc(collectionItems.updatedAt));
 
   let totalCards = 0;
   let playableCards = 0;
   let gradedSlabs = 0;
+  let collectorOnlyCards = 0;
+  let favoritesCount = 0;
   const uniqueCardIds = new Set<string>();
 
-  for (const r of rows) {
+  const mapped = rows.map((r) => {
+    const isDeckExcluded =
+      r.isGraded ||
+      r.excludeFromDecks ||
+      Boolean(r.customCollectionExcludesDecks);
+
     totalCards += r.quantity;
     if (r.isGraded) gradedSlabs += r.quantity;
+    if (isDeckExcluded) collectorOnlyCards += r.quantity;
     else playableCards += r.quantity;
+    if (r.isFavorite) favoritesCount += 1;
     uniqueCardIds.add(r.cardId);
-  }
 
-  return NextResponse.json({
-    items: rows.map((r) => ({
+    return {
       ...r,
+      isDeckExcluded,
       thumbUrl: toCardThumbUrl({
         setId: r.setId,
         cardId: r.cardId,
         localThumbPath: r.localThumbPath,
         imageSmall: r.imageSmall,
       }),
-    })),
+      highResUrl:
+        r.imageLarge || r.imageSmall
+          ? toMediaUrl(
+              r.localHighResPath ||
+                getCardHighResRelativePath(r.setId, r.cardId)
+            )
+          : "/card-placeholder.svg",
+    };
+  });
+
+  return NextResponse.json({
+    items: mapped,
     summary: {
       totalCards,
       playableCards,
       gradedSlabs,
+      collectorOnlyCards,
+      favoritesCount,
       uniqueCards: uniqueCardIds.size,
     },
   });
@@ -158,8 +220,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Card not found in catalog" }, { status: 404 });
   }
 
-  // Merge ungraded entries with matching (cardId, variant, condition, binderTag)
-  if (!data.isGraded) {
+  // Verify customCollectionId belongs to the authenticated user (IDOR protection)
+  let validCustomColId: string | null = null;
+  if (data.customCollectionId) {
+    const [col] = await db
+      .select({ id: customCollections.id })
+      .from(customCollections)
+      .where(
+        and(
+          eq(customCollections.id, data.customCollectionId),
+          eq(customCollections.userId, user.id)
+        )
+      )
+      .limit(1);
+    if (!col) {
+      return NextResponse.json(
+        { error: "Custom collection not found" },
+        { status: 404 }
+      );
+    }
+    validCustomColId = col.id;
+  }
+
+  // Merge ungraded entries with matching (cardId, variant, condition, binderTag, customCollectionId, excludeFromDecks)
+  if (!data.isGraded && !validCustomColId) {
     const [existing] = await db
       .select()
       .from(collectionItems)
@@ -170,19 +254,21 @@ export async function POST(req: NextRequest) {
           eq(collectionItems.variant, data.variant),
           eq(collectionItems.condition, data.condition),
           eq(collectionItems.isGraded, false),
+          eq(collectionItems.excludeFromDecks, data.excludeFromDecks),
           eq(collectionItems.binderTag, data.binderTag)
         )
       )
       .limit(1);
 
-    if (existing) {
+    if (existing && !existing.customCollectionId) {
       const nextQty = existing.quantity + data.quantity;
       const nextTrade = Math.min(nextQty, existing.forTradeQty + data.forTradeQty);
       const [updated] = await db
         .update(collectionItems)
         .set({
           quantity: nextQty,
-          forTradeQty: nextTrade,
+          forTradeQty: data.excludeFromDecks ? 0 : nextTrade,
+          isFavorite: existing.isFavorite || data.isFavorite,
           updatedAt: new Date(),
         })
         .where(
@@ -190,7 +276,6 @@ export async function POST(req: NextRequest) {
         )
         .returning();
 
-      // Check if this card was on the user's wishlist
       const matchingWish = await db
         .select({ id: wishlistItems.id })
         .from(wishlistItems)
@@ -214,13 +299,19 @@ export async function POST(req: NextRequest) {
     .values({
       userId: user.id,
       cardId: data.cardId,
+      customCollectionId: validCustomColId,
       variant: data.variant,
       condition: data.condition,
       isGraded: data.isGraded,
+      isFavorite: data.isFavorite,
+      excludeFromDecks: data.excludeFromDecks,
       gradingCompany: data.isGraded ? (data.gradingCompany || "ACE") : null,
       gradeValue: data.isGraded ? (data.gradeValue || "10") : null,
       quantity: data.quantity,
-      forTradeQty: data.isGraded ? 0 : Math.min(data.quantity, data.forTradeQty),
+      forTradeQty:
+        data.isGraded || data.excludeFromDecks
+          ? 0
+          : Math.min(data.quantity, data.forTradeQty),
       binderTag: data.binderTag,
       notes: data.notes,
       updatedAt: new Date(),
@@ -277,6 +368,34 @@ export async function PATCH(req: NextRequest) {
   if (data.isGraded !== undefined) {
     updates.isGraded = data.isGraded;
     if (data.isGraded) updates.forTradeQty = 0;
+  }
+  if (data.isFavorite !== undefined) updates.isFavorite = data.isFavorite;
+  if (data.excludeFromDecks !== undefined) {
+    updates.excludeFromDecks = data.excludeFromDecks;
+    if (data.excludeFromDecks) updates.forTradeQty = 0;
+  }
+  if (data.customCollectionId !== undefined) {
+    if (data.customCollectionId === null) {
+      updates.customCollectionId = null;
+    } else {
+      const [col] = await db
+        .select({ id: customCollections.id })
+        .from(customCollections)
+        .where(
+          and(
+            eq(customCollections.id, data.customCollectionId),
+            eq(customCollections.userId, user.id)
+          )
+        )
+        .limit(1);
+      if (!col) {
+        return NextResponse.json(
+          { error: "Custom collection not found" },
+          { status: 404 }
+        );
+      }
+      updates.customCollectionId = col.id;
+    }
   }
   if (data.gradingCompany !== undefined) updates.gradingCompany = data.gradingCompany;
   if (data.gradeValue !== undefined) updates.gradeValue = data.gradeValue;

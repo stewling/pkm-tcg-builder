@@ -4,6 +4,7 @@
 [data-theme="light"] {
   --bg: #f8fafc;
   --surface: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.86);
   --surface-2: #f1f5f9;
   --border: #e2e8f0;
   --text: #0f172a;
@@ -11,6 +12,10 @@
   --accent: #2563eb;
   --accent-fg: #ffffff;
   --accent-soft: #dbeafe;
+  --accent-glow: rgba(37, 99, 235, 0.28);
+  --btn-gradient: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  --hero-glow: rgba(59, 130, 246, 0.1);
+  --hero-glow-2: rgba(99, 102, 241, 0.08);
   --danger: #dc2626;
   --warning: #d97706;
   --success: #059669;
@@ -19,6 +24,7 @@
 [data-theme="dark"] {
   --bg: #0b1120;
   --surface: #111827;
+  --surface-glass: rgba(17, 24, 39, 0.84);
   --surface-2: #1e293b;
   --border: #334155;
   --text: #f8fafc;
@@ -26,6 +32,10 @@
   --accent: #38bdf8;
   --accent-fg: #082f49;
   --accent-soft: rgba(56, 189, 248, 0.16);
+  --accent-glow: rgba(56, 189, 248, 0.34);
+  --btn-gradient: linear-gradient(135deg, #38bdf8, #0284c7);
+  --hero-glow: rgba(56, 189, 248, 0.14);
+  --hero-glow-2: rgba(99, 102, 241, 0.12);
   --danger: #f87171;
   --warning: #fbbf24;
   --success: #34d399;
@@ -34,6 +44,7 @@
 [data-theme="pokeball"] {
   --bg: #121216;
   --surface: #1b1b22;
+  --surface-glass: rgba(27, 27, 34, 0.86);
   --surface-2: #262630;
   --border: #363645;
   --text: #fafafa;
@@ -41,6 +52,10 @@
   --accent: #ef4444;
   --accent-fg: #ffffff;
   --accent-soft: rgba(239, 68, 68, 0.18);
+  --accent-glow: rgba(239, 68, 68, 0.36);
+  --btn-gradient: linear-gradient(135deg, #f87171, #dc2626);
+  --hero-glow: rgba(239, 68, 68, 0.18);
+  --hero-glow-2: rgba(255, 255, 255, 0.06);
   --danger: #f87171;
   --warning: #fbbf24;
   --success: #34d399;
@@ -49,6 +64,7 @@
 [data-theme="pikachu"] {
   --bg: #13161f;
   --surface: #1c202e;
+  --surface-glass: rgba(28, 32, 46, 0.86);
   --surface-2: #272d40;
   --border: #3b425c;
   --text: #fefce8;
@@ -56,6 +72,10 @@
   --accent: #facc15;
   --accent-fg: #18181b;
   --accent-soft: rgba(250, 204, 21, 0.18);
+  --accent-glow: rgba(250, 204, 21, 0.35);
+  --btn-gradient: linear-gradient(135deg, #fde047, #eab308);
+  --hero-glow: rgba(250, 204, 21, 0.17);
+  --hero-glow-2: rgba(239, 68, 68, 0.1);
   --danger: #fb7185;
   --warning: #fb923c;
   --success: #4ade80;
@@ -64,6 +84,7 @@
 [data-theme="charizard"] {
   --bg: #150e0c;
   --surface: #211512;
+  --surface-glass: rgba(33, 21, 18, 0.86);
   --surface-2: #301d18;
   --border: #4a2c24;
   --text: #fff7ed;
@@ -71,6 +92,10 @@
   --accent: #f97316;
   --accent-fg: #1c0f0a;
   --accent-soft: rgba(249, 115, 22, 0.2);
+  --accent-glow: rgba(249, 115, 22, 0.38);
+  --btn-gradient: linear-gradient(135deg, #fb923c, #ea580c);
+  --hero-glow: rgba(249, 115, 22, 0.2);
+  --hero-glow-2: rgba(34, 211, 238, 0.1);
   --danger: #ef4444;
   --warning: #fbbf24;
   --success: #2dd4bf;
@@ -79,6 +104,7 @@
 [data-theme="bulbasaur"] {
   --bg: #0a1512;
   --surface: #11221d;
+  --surface-glass: rgba(17, 34, 29, 0.86);
   --surface-2: #19312a;
   --border: #274a40;
   --text: #ecfdf5;
@@ -86,6 +112,10 @@
   --accent: #10b981;
   --accent-fg: #052e16;
   --accent-soft: rgba(16, 185, 129, 0.2);
+  --accent-glow: rgba(16, 185, 129, 0.35);
+  --btn-gradient: linear-gradient(135deg, #34d399, #059669);
+  --hero-glow: rgba(16, 185, 129, 0.18);
+  --hero-glow-2: rgba(163, 230, 53, 0.1);
   --danger: #fb7185;
   --warning: #facc15;
   --success: #4ade80;
@@ -94,6 +124,7 @@
 [data-theme="blastoise"] {
   --bg: #081222;
   --surface: #0f1f38;
+  --surface-glass: rgba(15, 31, 56, 0.86);
   --surface-2: #172e52;
   --border: #274878;
   --text: #f0f9ff;
@@ -101,6 +132,10 @@
   --accent: #0ea5e9;
   --accent-fg: #082f49;
   --accent-soft: rgba(14, 165, 233, 0.2);
+  --accent-glow: rgba(14, 165, 233, 0.38);
+  --btn-gradient: linear-gradient(135deg, #38bdf8, #0284c7);
+  --hero-glow: rgba(14, 165, 233, 0.2);
+  --hero-glow-2: rgba(59, 130, 246, 0.14);
   --danger: #fb7185;
   --warning: #fbbf24;
   --success: #34d399;
@@ -109,6 +144,7 @@
 [data-theme="gengar"] {
   --bg: #110b1d;
   --surface: #1b122e;
+  --surface-glass: rgba(27, 18, 46, 0.86);
   --surface-2: #281b44;
   --border: #412d6b;
   --text: #faf5ff;
@@ -116,6 +152,10 @@
   --accent: #a855f7;
   --accent-fg: #ffffff;
   --accent-soft: rgba(168, 85, 247, 0.22);
+  --accent-glow: rgba(168, 85, 247, 0.4);
+  --btn-gradient: linear-gradient(135deg, #c084fc, #9333ea);
+  --hero-glow: rgba(168, 85, 247, 0.22);
+  --hero-glow-2: rgba(244, 63, 94, 0.12);
   --danger: #fb7185;
   --warning: #fbbf24;
   --success: #34d399;
@@ -124,6 +164,7 @@
 [data-theme="umbreon"] {
   --bg: #080b12;
   --surface: #111622;
+  --surface-glass: rgba(17, 22, 34, 0.86);
   --surface-2: #1a2234;
   --border: #2c3854;
   --text: #f8fafc;
@@ -131,6 +172,10 @@
   --accent: #eab308;
   --accent-fg: #0f172a;
   --accent-soft: rgba(234, 179, 8, 0.2);
+  --accent-glow: rgba(234, 179, 8, 0.36);
+  --btn-gradient: linear-gradient(135deg, #facc15, #ca8a04);
+  --hero-glow: rgba(234, 179, 8, 0.16);
+  --hero-glow-2: rgba(56, 189, 248, 0.12);
   --danger: #f87171;
   --warning: #fbbf24;
   --success: #38bdf8;
@@ -143,6 +188,10 @@
 html,
 body {
   background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 75% 45% at 20% -5%, var(--hero-glow), transparent 65%),
+    radial-gradient(ellipse 65% 40% at 88% 0%, var(--hero-glow-2), transparent 65%);
+  background-attachment: fixed;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
     Ubuntu, Cantarell, sans-serif;
@@ -158,25 +207,41 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+.glass-bar {
+  background-color: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
 /* Reusable semantic utility classes */
 .card-surface {
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 1rem;
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.card-interactive:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 10px 24px -10px var(--accent-glow);
+  transform: translateY(-2px);
 }
 
 .btn-primary {
-  background-color: var(--accent);
+  background: var(--btn-gradient, var(--accent));
   color: var(--accent-fg);
   font-weight: 600;
   border-radius: 0.75rem;
   min-height: 44px;
   padding: 0.5rem 1rem;
-  transition: opacity 0.15s ease, transform 0.1s ease;
+  box-shadow: 0 4px 14px -4px var(--accent-glow);
+  transition: opacity 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
 }
 
 .btn-primary:hover {
-  opacity: 0.92;
+  opacity: 0.94;
+  box-shadow: 0 6px 18px -4px var(--accent-glow);
 }
 
 .btn-primary:active {
@@ -191,6 +256,15 @@ body {
   border-radius: 0.75rem;
   min-height: 44px;
   padding: 0.5rem 1rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn-secondary:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.btn-secondary:active {
+  transform: scale(0.98);
 }
 
 .input-field {
@@ -202,10 +276,122 @@ body {
   padding: 0.5rem 0.875rem;
   width: 100%;
   outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .input-field:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.progress-glow {
+  background: var(--btn-gradient, var(--accent));
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+/* ==========================================================================
+   3D Holographic Card Tilt & Foil Shimmer
+   ========================================================================== */
+.holo-card-wrap {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 50%;
+  --holo-active: 0;
+  perspective: 900px;
+  position: relative;
+}
+
+.holo-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transform-style: preserve-3d;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease;
+  will-change: transform;
+}
+
+.holo-card-wrap:hover .holo-card-inner {
+  box-shadow: 0 16px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.holo-foil-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.22 + var(--holo-active) * 0.36);
+  background:
+    linear-gradient(
+      118deg,
+      transparent 12%,
+      rgba(255, 80, 180, 0.55) 28%,
+      rgba(255, 224, 90, 0.55) 42%,
+      rgba(80, 240, 210, 0.55) 56%,
+      rgba(120, 140, 255, 0.55) 70%,
+      transparent 86%
+    );
+  background-size: 240% 240%;
+  background-position: var(--mx) var(--my);
+  transition: opacity 0.22s ease;
+  animation: holoShimmerDrift 7s ease-in-out infinite;
+}
+
+.holo-glare-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(var(--holo-active) * 0.52);
+  background: radial-gradient(
+    circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.16) 26%,
+    transparent 62%
+  );
+  mix-blend-mode: overlay;
+  transition: opacity 0.2s ease;
+}
+
+@keyframes holoShimmerDrift {
+  0%,
+  100% {
+    background-position: 18% 25%;
+  }
+  50% {
+    background-position: 82% 75%;
+  }
+}
+
+/* 9-Pocket Collector Binder Page */
+.binder-sheet {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 88%, #000 12%),
+    color-mix(in srgb, var(--surface-2) 86%, #000 14%)
+  );
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px -10px rgba(0, 0, 0, 0.35);
+}
+
+.binder-pocket {
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.75rem;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holo-foil-layer {
+    animation: none;
+  }
+  .holo-card-inner,
+  .card-interactive:hover {
+    transform: none !important;
+  }
 }
 
 /* ==========================================================================
@@ -240,6 +426,7 @@ body {
   html,
   body {
     background: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
   }
 

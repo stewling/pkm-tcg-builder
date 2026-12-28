@@ -10,11 +10,11 @@
       "winCondition": "Scale Burning Darkness damage as your opponent takes Prize cards (up to 330 damage late game) while disrupting their hand with Iono and closing games cleanly with Briar or Boss's Orders.",
       "setupTurns": [
         "Turn 1: Prioritise Buddy-Buddy Poffin to bench 2 Charmander and 1 Pidgey (plus Duskull if running the Dusknoir line).",
-        "Turn 2: Use Arven to grab Rare Candy + Technical Machine or Forest Seal Stone, evolve into Pidgeot ex first to tutor Charizard ex, then evolve Charizard ex and use Infernal Reign to attach 3 Fire Energy straight from your deck."
+        "Turn 2: Use Arven to grab Rare Candy + Tool, evolve into Pidgeot ex first to tutor Charizard ex, then evolve Charizard ex and use Infernal Reign to attach 3 Fire Energy straight from your deck."
       ],
       "keyCombos": [
         "Arven -> Rare Candy + Tool gives an instant Turn 2 Stage 2 evolution.",
-        "Pidgeot ex (Quick Search) + Iono lets you shrink your opponent's hand while still guaranteeing the exact card you need next turn.",
+        "Pidgeot ex (Quick Search) + Iono shrinks your opponent's hand while guaranteeing the exact card you need next turn.",
         "Super Rod recycles knocked-out Fire Energy back into your deck for your second Charizard ex's Infernal Reign."
       ],
       "proTips": [
@@ -23,7 +23,7 @@
       ],
       "watchOuts": [
         "Grass attackers (like Ogerpon ex) hit Charizard ex for Weakness — target them first with Boss's Orders.",
-        "Item lock slows Rare Candy setups, so keep a Charmeleon in the list as a manual evolution backup."
+        "Item lock slows Rare Candy setups, so keep Charmeleon available as a manual evolution backup."
       ]
     },
     "cards": [
@@ -119,8 +119,8 @@
     "playGuide": {
       "winCondition": "Take three 2-Prize knockouts in 3 consecutive turns using Bellowing Thunder (70 damage per Energy discarded from your Pokemon in play).",
       "setupTurns": [
-        "Turn 1 (Going Second): Use Nest Ball and Earthen Vessel to put Teal Mask Ogerpon ex and Raging Bolt ex in play, trigger Teal Dance to attach Grass Energy & draw, then play Professor Sada's Vitality to power up an immediate Turn 1 knockout.",
-        "Turn 2+: Keep chaining Sada's Vitality and Energy Retrieval / Superior Energy Retrieval so you never miss a knockout."
+        "Turn 1 (Going Second): Use Nest Ball and Earthen Vessel to put Teal Mask Ogerpon ex and Raging Bolt ex in play, trigger Teal Dance to attach Grass Energy & draw, then play Professor Sada's Vitality for a Turn 1 KO.",
+        "Turn 2+: Chain Sada's Vitality and Superior Energy Retrieval so you never miss a knockout."
       ],
       "keyCombos": [
         "Teal Mask Ogerpon ex (Teal Dance) attaches Grass Energy AND draws a card every turn, fuelling Bellowing Thunder directly.",
@@ -129,7 +129,7 @@
       ],
       "proTips": [
         "Only discard the exact number of Energy required for the KO — preserve spare Energy on Ogerpon ex for the following turn.",
-        "Use Sandy Shocks or Slither Wing as single-prize attackers to disrupt opponent prize mapping."
+        "Use Slither Wing as a single-prize attacker to disrupt opponent prize mapping."
       ],
       "watchOuts": [
         "Late-game Iono to 1–2 cards can stall your Sada chain — thin your deck aggressively with Earthen Vessel and Nest Ball early."
@@ -213,6 +213,261 @@
     ]
   },
   {
+    "slug": "gholdengo-ex-draw-turbo",
+    "name": "Gholdengo ex Make It Rain Turbo",
+    "archetype": "Gholdengo ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "Ultra-consistent Metal draw engine that draws 4–6 extra cards every turn via Coin Bonus and discards Basic Energy from hand to one-shot any Pokemon ex in the game.",
+    "playGuide": {
+      "winCondition": "Scale Make It Rain (50 damage per Basic Energy discarded from hand) to take effortless 1-hit knockouts on 300+ HP Stage 2 ex Pokemon every turn.",
+      "setupTurns": [
+        "Turn 1: Bench 3 Gimmighoul via Buddy-Buddy Poffin and attach 1 Metal Energy.",
+        "Turn 2: Evolve into multiple Gholdengo ex, activate Coin Bonus across your board to flood your hand, and fire Superior Energy Retrieval + Make It Rain."
+      ],
+      "keyCombos": [
+        "Superior Energy Retrieval pulls 4 Basic Energy straight back to hand for +200 Make It Rain damage on demand.",
+        "Energy Search Pro (ACE SPEC) searches up to 7 different Basic Energy types in one single Item card — instant 350 damage!",
+        "Ciphermaniac's Codebreaking + Coin Bonus guarantees any 2 exact cards from your deck."
+      ],
+      "proTips": [
+        "Keep a backup Gholdengo ex in the Active or ready with 1 Metal Energy so a gust doesn't slow your tempo.",
+        "Only discard the exact Energy count needed for the knockout so you keep fuel for next turn."
+      ],
+      "watchOuts": [
+        "Late-game hand disruption (Iono / Unfair Stamp) can reduce your Energy in hand — keep 2–3 Gholdengo ex in play to redraw immediately."
+      ]
+    },
+    "cards": [
+      { "name": "Gimmighoul", "quantity": 4, "role": "Basic Starter" },
+      { "name": "Gholdengo ex", "quantity": 4, "role": "Main Attacker & Draw Engine" },
+      { "name": "Radiant Greninja", "quantity": 1, "role": "Discard & Draw" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Comeback Draw" },
+      { "name": "Scyther", "quantity": 1, "role": "Single-Prize Backup" },
+      { "name": "Scizor", "quantity": 1, "role": "Single-Prize Punisher" },
+      { "name": "Arven", "quantity": 4, "role": "Item Search Supporter" },
+      { "name": "Ciphermaniac's Codebreaking", "quantity": 3, "role": "Deck Stacking" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Iono", "quantity": 2, "role": "Disruption" },
+      { "name": "Buddy-Buddy Poffin", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Ultra Ball", "quantity": 3, "role": "Pokemon Search" },
+      { "name": "Nest Ball", "quantity": 2, "role": "Pokemon Search" },
+      { "name": "Superior Energy Retrieval", "quantity": 4, "role": "Energy Reload" },
+      { "name": "Earthen Vessel", "quantity": 4, "role": "Energy Search" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Super Rod", "quantity": 1, "role": "Recovery" },
+      { "name": "Energy Search Pro", "quantity": 1, "role": "ACE SPEC 7-Energy Tutor" },
+      { "name": "Switch", "quantity": 2, "role": "Mobility" },
+      { "name": "PokeStop", "quantity": 2, "role": "Item Digging Stadium" },
+      { "name": "Basic Metal Energy", "quantity": 6, "role": "Primary Energy" },
+      { "name": "Basic Fire Energy", "quantity": 1, "role": "Energy Search Pro Fuel" },
+      { "name": "Basic Water Energy", "quantity": 1, "role": "Energy Search Pro Fuel" },
+      { "name": "Basic Grass Energy", "quantity": 1, "role": "Energy Search Pro Fuel" },
+      { "name": "Basic Lightning Energy", "quantity": 1, "role": "Energy Search Pro Fuel" },
+      { "name": "Basic Psychic Energy", "quantity": 1, "role": "Energy Search Pro Fuel" },
+      { "name": "Basic Fighting Energy", "quantity": 1, "role": "Energy Search Pro Fuel" }
+    ]
+  },
+  {
+    "slug": "terapagos-ex-noctowl-area-zero",
+    "name": "Terapagos ex / Noctowl Area Zero",
+    "archetype": "Terapagos ex",
+    "format": "standard",
+    "tier": "Tier 1",
+    "description": "Explosive Tera deck expanding the bench to 8 Pokemon with Area Zero Underdepths so Terapagos ex swings for 240 damage for just 2 Colorless Energy.",
+    "playGuide": {
+      "winCondition": "Fill an 8-slot bench under Area Zero Underdepths to swing for 240 every turn with Unified Beatdown, backed by Dusknoir damage math and Noctowl tutoring.",
+      "setupTurns": [
+        "Turn 1: Bench Fan Rotom to search 2 Hoothoot + 1 Ditto/Noctowl piece for free, and bench Terapagos ex.",
+        "Turn 2: Drop Area Zero Underdepths, evolve Noctowl (Jewel Seeker) to tutor any 2 Trainers (like Double Turbo Energy/Glass Trumpet + Boss's Orders), and attack for 240."
+      ],
+      "keyCombos": [
+        "Fan Rotom (Fan Call) grabs your entire Hoothoot/Noctowl engine on Turn 1 without using a Supporter.",
+        "Noctowl (Jewel Seeker) finds Area Zero Underdepths + Briar or Dusknoir pieces cleanly on demand.",
+        "Bouffalant (Curly Wall) reduces incoming damage on Terapagos ex by 60 when two Bouffalant are in play."
+      ],
+      "proTips": [
+        "Never attack with Unified Beatdown if you only have 3 benched Pokemon — fill the bench first!",
+        "Keep a backup Area Zero Underdepths ready in case your opponent bumps your stadium."
+      ],
+      "watchOuts": [
+        "Fighting attackers hit Terapagos ex for Weakness — protect with Bouffalant or knock them out first with Dusknoir."
+      ]
+    },
+    "cards": [
+      { "name": "Terapagos ex", "quantity": 3, "role": "Main Tera Attacker" },
+      { "name": "Hoothoot", "quantity": 4, "role": "Search Starter" },
+      { "name": "Noctowl", "quantity": 4, "role": "2-Trainer Tutor Engine" },
+      { "name": "Fan Rotom", "quantity": 2, "role": "Turn 1 Setup Engine" },
+      { "name": "Bouffalant", "quantity": 2, "role": "Damage Reduction Tank" },
+      { "name": "Pidgey", "quantity": 2, "role": "Support Line" },
+      { "name": "Pidgeot ex", "quantity": 2, "role": "Quick Search Engine" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Professor's Research", "quantity": 3, "role": "Burst Draw" },
+      { "name": "Iono", "quantity": 3, "role": "Draw & Disruption" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Briar", "quantity": 1, "role": "Extra Prize Closer" },
+      { "name": "Professor Turo's Scenario", "quantity": 2, "role": "Heal & Scoop" },
+      { "name": "Nest Ball", "quantity": 4, "role": "Basic Search" },
+      { "name": "Ultra Ball", "quantity": 4, "role": "Evolution Search" },
+      { "name": "Buddy-Buddy Poffin", "quantity": 3, "role": "Hoothoot Search" },
+      { "name": "Rare Candy", "quantity": 2, "role": "Pidgeot Shortcut" },
+      { "name": "Glass Trumpet", "quantity": 2, "role": "Energy Acceleration" },
+      { "name": "Night Stretcher", "quantity": 2, "role": "Recovery" },
+      { "name": "Prime Catcher", "quantity": 1, "role": "ACE SPEC Gust" },
+      { "name": "Area Zero Underdepths", "quantity": 4, "role": "8-Bench Stadium" },
+      { "name": "Double Turbo Energy", "quantity": 3, "role": "Fast Attack Energy" },
+      { "name": "Basic Lightning Energy", "quantity": 4, "role": "Energy" }
+    ]
+  },
+  {
+    "slug": "archaludon-ex-metal-tank",
+    "name": "Archaludon ex Metal Fortress",
+    "archetype": "Archaludon ex",
+    "format": "standard",
+    "tier": "Tier 2",
+    "description": "Ultra-tanky 300 HP Stage 1 Metal powerhouse that self-accelerates 2 Metal Energy from the discard pile on evolution and removes its own Weakness after attacking.",
+    "playGuide": {
+      "winCondition": "Loop high-HP 300 HP Archaludon ex attackers with Professor Turo's Scenario healing while hitting 220 damage cleanly every turn with Metal Defender.",
+      "setupTurns": [
+        "Turn 1: Discard 2 Metal Energy using Ultra Ball, Earthen Vessel, or Radiant Greninja while benching 2–3 Duraludon.",
+        "Turn 2: Evolve into Archaludon ex to trigger Assemble Alloy (attaching 2 Metal Energy from discard), attach for turn, and swing for 220."
+      ],
+      "keyCombos": [
+        "Professor Turo's Scenario scoops up a heavily damaged Archaludon ex, returning its Metal Energy to the discard pile so a fresh Archaludon ex immediately re-attaches them with Assemble Alloy!",
+        "Relicanth lets Archaludon ex copy Duraludon's Raging Hammer to hit massive retaliation damage when hurt."
+      ],
+      "proTips": [
+        "Use Metal Defender whenever facing Fire decks so Archaludon ex loses its Fire Weakness for the following turn.",
+        "Always keep at least 2 Metal Energy in your discard pile ready for your next evolution."
+      ],
+      "watchOuts": [
+        "Watch out for 300+ HP one-shotters like Raging Bolt ex — pressure their Energy engine with Iono."
+      ]
+    },
+    "cards": [
+      { "name": "Duraludon", "quantity": 4, "role": "Basic Starter" },
+      { "name": "Archaludon ex", "quantity": 4, "role": "Main Tank Attacker" },
+      { "name": "Origin Forme Dialga V", "quantity": 2, "role": "Extra Turn Setup" },
+      { "name": "Origin Forme Dialga VSTAR", "quantity": 2, "role": "Star Chronos Closer" },
+      { "name": "Relicanth", "quantity": 1, "role": "Attack Copy Tech" },
+      { "name": "Radiant Greninja", "quantity": 1, "role": "Discard & Draw" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Professor's Research", "quantity": 4, "role": "Discard & Draw" },
+      { "name": "Professor Turo's Scenario", "quantity": 3, "role": "Tank Heal Loop" },
+      { "name": "Iono", "quantity": 3, "role": "Disruption" },
+      { "name": "Boss's Orders", "quantity": 2, "role": "Gust" },
+      { "name": "Nest Ball", "quantity": 4, "role": "Basic Search" },
+      { "name": "Ultra Ball", "quantity": 4, "role": "Evolution & Discard" },
+      { "name": "Earthen Vessel", "quantity": 3, "role": "Energy Search" },
+      { "name": "Night Stretcher", "quantity": 3, "role": "Recovery" },
+      { "name": "Pokegear 3.0", "quantity": 2, "role": "Supporter Search" },
+      { "name": "Pal Pad", "quantity": 1, "role": "Turo Recovery" },
+      { "name": "Scoop Up Cyclone", "quantity": 1, "role": "ACE SPEC Full Heal" },
+      { "name": "Jamming Tower", "quantity": 2, "role": "Tool Lock Stadium" },
+      { "name": "Basic Metal Energy", "quantity": 13, "role": "Primary Energy" }
+    ]
+  },
+  {
+    "slug": "ancient-box-single-prize",
+    "name": "Ancient Box (Single-Prize Roaring Moon)",
+    "archetype": "Ancient Box",
+    "format": "standard",
+    "tier": "Popular",
+    "description": "Budget-friendly, fiercely competitive single-prize deck that fills the discard pile with Ancient cards so baby Roaring Moon hits 240–330 damage while giving up only 1 Prize!",
+    "playGuide": {
+      "winCondition": "Force opponents to take 6 separate knockouts on single-prize attackers while your baby Roaring Moon scales Vengeance Fletching past 280+ damage late game.",
+      "setupTurns": [
+        "Turn 1: Use Explorer's Guidance, PokeStop, and Earthen Vessel to dump as many Ancient cards into the discard pile as possible while benching Flutter Mane and Roaring Moon.",
+        "Turn 2+: Loop Professor Sada's Vitality every turn to charge a new Roaring Moon and swing relentlessly."
+      ],
+      "keyCombos": [
+        "Every Ancient card in your discard pile (including Sada's Vitality, Explorer's Guidance, Ancient Booster Energy Capsule, and Koraidon) adds +10 damage to Vengeance Fletching.",
+        "Ancient Booster Energy Capsule gives baby Roaring Moon 200 HP AND immunity to Special Conditions!"
+      ],
+      "proTips": [
+        "Start Flutter Mane in the Active spot whenever possible to shut off opponent Active Abilities while you set up.",
+        "Avoid benching 2-Prize Pokemon so your opponent can never speed up their Prize map."
+      ],
+      "watchOuts": [
+        "Don't deck yourself out! Keep Super Rod and Night Stretcher handy to keep attackers flowing in long games."
+      ]
+    },
+    "cards": [
+      { "name": "Roaring Moon", "quantity": 4, "role": "Main Single-Prize Attacker" },
+      { "name": "Flutter Mane", "quantity": 4, "role": "Ability Lock & Ancient Fuel" },
+      { "name": "Koraidon", "quantity": 2, "role": "Early Attacker & Ancient Fuel" },
+      { "name": "Great Tusk", "quantity": 2, "role": "Mill Tech & Ancient Fuel" },
+      { "name": "Radiant Greninja", "quantity": 1, "role": "Energy Discard & Draw" },
+      { "name": "Professor Sada's Vitality", "quantity": 4, "role": "Energy Acceleration" },
+      { "name": "Explorer's Guidance", "quantity": 4, "role": "Ancient Mill & Draw" },
+      { "name": "Iono", "quantity": 2, "role": "Disruption" },
+      { "name": "Boss's Orders", "quantity": 1, "role": "Gust" },
+      { "name": "Nest Ball", "quantity": 4, "role": "Pokemon Search" },
+      { "name": "Earthen Vessel", "quantity": 4, "role": "Energy Search" },
+      { "name": "Pokegear 3.0", "quantity": 4, "role": "Supporter Search" },
+      { "name": "Counter Catcher", "quantity": 2, "role": "Comeback Gust" },
+      { "name": "Night Stretcher", "quantity": 3, "role": "Attacker Recovery" },
+      { "name": "Super Rod", "quantity": 2, "role": "Recovery" },
+      { "name": "Secret Box", "quantity": 1, "role": "ACE SPEC 4-Card Tutor" },
+      { "name": "Ancient Booster Energy Capsule", "quantity": 4, "role": "HP Buff & Ancient Fuel" },
+      { "name": "PokeStop", "quantity": 3, "role": "Mill Stadium" },
+      { "name": "Basic Darkness Energy", "quantity": 9, "role": "Primary Energy" }
+    ]
+  },
+  {
+    "slug": "miraidon-ex-iron-hands-aggro",
+    "name": "Miraidon ex / Iron Hands Lightning Aggro",
+    "archetype": "Miraidon ex",
+    "format": "standard",
+    "tier": "Popular",
+    "description": "Fast, beginner-friendly Lightning deck that fills the bench in one click with Tandem Unit and powers up Turn 1/2 knockouts with Electric Generator and Iron Hands ex.",
+    "playGuide": {
+      "winCondition": "Take extra Prize cards with Iron Hands ex's Amp You Very Much against low-HP Basics, then close out big Pokemon ex with Raichu V or Raikou V.",
+      "setupTurns": [
+        "Turn 1 (Going Second): Play Miraidon ex -> Tandem Unit to bench Iron Hands ex + Raikou V, hit Electric Generator to accelerate 2 Lightning Energy, and attack immediately!",
+        "Turn 2: Use Arven or Professor's Research to find another Electric Generator and Heavy Baton so Energy never leaves the board."
+      ],
+      "keyCombos": [
+        "Miraidon ex (Tandem Unit) searches any 2 Basic Lightning Pokemon straight to your bench every turn without using Items.",
+        "Iron Hands ex + Heavy Baton keeps 3 Lightning Energy in play even when Iron Hands ex is knocked out.",
+        "Zapdos adds +10 damage to all Basic Lightning attacks to hit key 130 / 230 HP thresholds."
+      ],
+      "proTips": [
+        "Always choose to go SECOND with Miraidon ex — a Turn 1 Amp You Very Much for 2 Prizes wins games on the spot!",
+        "Thin non-Energy cards out of your deck with Tandem Unit and Nest Ball BEFORE playing Electric Generator to boost hit odds."
+      ],
+      "watchOuts": [
+        "Heavy reliance on Electric Generator flips — keep 14–16 Basic Lightning Energy in the deck so your generators hit reliably."
+      ]
+    },
+    "cards": [
+      { "name": "Miraidon ex", "quantity": 3, "role": "Bench Setup Engine" },
+      { "name": "Iron Hands ex", "quantity": 2, "role": "Extra-Prize Attacker" },
+      { "name": "Raikou V", "quantity": 2, "role": "Fast Attacker & Draw" },
+      { "name": "Raichu V", "quantity": 1, "role": "Big One-Shot Closer" },
+      { "name": "Pikachu ex", "quantity": 1, "role": "300-Damage Closer" },
+      { "name": "Zapdos", "quantity": 1, "role": "Damage Booster" },
+      { "name": "Squawkabilly ex", "quantity": 1, "role": "Turn 1 Burst Draw" },
+      { "name": "Fezandipiti ex", "quantity": 1, "role": "Draw Support" },
+      { "name": "Mew ex", "quantity": 1, "role": "Free Retreat & Draw" },
+      { "name": "Arven", "quantity": 4, "role": "Generator & Tool Search" },
+      { "name": "Professor's Research", "quantity": 3, "role": "Burst Draw" },
+      { "name": "Boss's Orders", "quantity": 3, "role": "Gust" },
+      { "name": "Iono", "quantity": 2, "role": "Disruption" },
+      { "name": "Electric Generator", "quantity": 4, "role": "Energy Acceleration" },
+      { "name": "Nest Ball", "quantity": 4, "role": "Basic Search" },
+      { "name": "Ultra Ball", "quantity": 2, "role": "Search" },
+      { "name": "Switch Cart", "quantity": 2, "role": "Mobility" },
+      { "name": "Prime Catcher", "quantity": 1, "role": "ACE SPEC Gust" },
+      { "name": "Heavy Baton", "quantity": 2, "role": "Energy Preservation" },
+      { "name": "Bravery Charm", "quantity": 2, "role": "HP Buff" },
+      { "name": "Forest Seal Stone", "quantity": 1, "role": "VSTAR Any-Card Tutor" },
+      { "name": "Area Zero Underdepths", "quantity": 2, "role": "Bench Expansion" },
+      { "name": "Basic Lightning Energy", "quantity": 15, "role": "Primary Energy" }
+    ]
+  },
+  {
     "slug": "glc-water-rain-dance",
     "name": "GLC Water Rain Dance (Singleton)",
     "archetype": "Water GLC",
@@ -220,10 +475,10 @@
     "tier": "Popular",
     "description": "Classic Gym Leader Challenge singleton Water deck combining energy acceleration, high-value single-prize attackers, and relentless draw support — great for collectors with 1-of cards!",
     "playGuide": {
-      "winCondition": "Overwhelm opponents with efficient single-prize Water attackers powered by Baxcalibur/Frosmoth while drawing deep with Octillery and Inteleon.",
+      "winCondition": "Overwhelm opponents with efficient single-prize Water attackers powered by Baxcalibur while drawing deep with Octillery and Inteleon.",
       "setupTurns": [
         "Turn 1: Prioritise Irida, Level Ball, and Dive Ball to establish Frigibax, Sobble, and Remoraid on the bench.",
-        "Turn 2: Evolve into Baxcalibur or Frosmoth and use Capacious Bucket + Superior Energy Retrieval to flood Water Energy onto your active attacker."
+        "Turn 2: Evolve into Baxcalibur and use Capacious Bucket + Superior Energy Retrieval to flood Water Energy onto your active attacker."
       ],
       "keyCombos": [
         "Irida searches any Water Pokemon AND any Item (like Rare Candy or Dive Ball) in a single Supporter.",
@@ -232,10 +487,10 @@
       ],
       "proTips": [
         "Check your Prize cards on your very first deck search — in singleton GLC, knowing whether Baxcalibur or Rare Candy is prized shapes your whole game plan.",
-        "Save VS Seeker and Pal Pad for high-impact Supporters like Guzma or Cynthia."
+        "Save VS Seeker for high-impact Supporters like Guzma or Cynthia."
       ],
       "watchOuts": [
-        "Protect your sole energy accelerator (Baxcalibur/Frosmoth) — keep Rescue Stretcher or Ordinary Rod ready to recover it."
+        "Protect your sole energy accelerator (Baxcalibur) — keep Rescue Stretcher or Super Rod ready to recover it."
       ]
     },
     "cards": [

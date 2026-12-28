@@ -4,6 +4,12 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Heart, Printer, Search, Trash2 } from "lucide-react";
 import { UkSinglesLinks } from "@/components/UkSinglesLinks";
+import {
+  CardDetailModal,
+  type ExplorerCard,
+} from "@/components/CardDetailModal";
+import { EnergyOrb } from "@/components/EnergyBadge";
+import type { CardAbility, CardAttack } from "@/db/schema";
 
 interface WishlistRow {
   id: string;
@@ -15,11 +21,23 @@ interface WishlistRow {
   setSeries: string;
   ptcgoCode: string | null;
   rarity: string | null;
+  supertype?: string;
+  subtypes?: string[];
+  hp?: number | null;
+  types?: string[];
+  evolvesFrom?: string | null;
+  abilities?: CardAbility[];
+  attacks?: CardAttack[];
+  retreatCost?: number | null;
+  regulationMark?: string | null;
+  roleTags?: string[];
+  rulesText?: string | null;
   desiredVariant: string;
   desiredQuantity: number;
   priority: "high" | "normal" | "low";
   notes: string;
   thumbUrl: string;
+  highResUrl?: string;
 }
 
 export default function WishlistPage() {
@@ -27,6 +45,34 @@ export default function WishlistPage() {
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [inspectCard, setInspectCard] = useState<ExplorerCard | null>(null);
+
+  const openInspectModal = (item: WishlistRow) => {
+    setInspectCard({
+      id: item.cardId,
+      setId: item.setId,
+      setName: item.setName,
+      setSeries: item.setSeries,
+      ptcgoCode: item.ptcgoCode,
+      localId: item.localId,
+      name: item.cardName,
+      supertype: item.supertype ?? "Pokemon",
+      subtypes: item.subtypes ?? [],
+      hp: item.hp ?? null,
+      types: item.types ?? [],
+      evolvesFrom: item.evolvesFrom ?? null,
+      abilities: item.abilities ?? [],
+      attacks: item.attacks ?? [],
+      retreatCost: item.retreatCost ?? null,
+      regulationMark: item.regulationMark ?? null,
+      rarity: item.rarity ?? null,
+      roleTags: item.roleTags ?? [],
+      rulesText: item.rulesText ?? null,
+      thumbUrl: item.thumbUrl,
+      highResUrl: item.highResUrl || item.thumbUrl,
+      inWishlist: true,
+    });
+  };
 
   const loadWishlist = useCallback(async () => {
     setLoading(true);
@@ -159,20 +205,36 @@ export default function WishlistPage() {
               className="card-surface p-4 flex flex-col sm:flex-row gap-4"
             >
               <div className="flex gap-3 flex-1 min-w-0">
-                <img
-                  src={item.thumbUrl}
-                  alt={item.cardName}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src =
-                      "/card-placeholder.svg";
-                  }}
-                  className="w-16 aspect-[245/342] rounded-lg object-cover shrink-0 bg-black/20"
-                />
+                <button
+                  type="button"
+                  onClick={() => openInspectModal(item)}
+                  className="shrink-0 rounded-lg overflow-hidden focus:outline-none focus:ring-2"
+                  title="Tap to inspect card details"
+                >
+                  <img
+                    src={item.thumbUrl}
+                    alt={item.cardName}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src =
+                        "/card-placeholder.svg";
+                    }}
+                    className="w-16 aspect-[245/342] rounded-lg object-cover bg-black/20 hover:scale-[1.03] transition-transform"
+                  />
+                </button>
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-base truncate">
-                      {item.desiredQuantity}× {item.cardName}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openInspectModal(item)}
+                      className="font-bold text-base truncate inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+                    >
+                      {item.types && item.types.length > 0 && (
+                        <EnergyOrb type={item.types[0]} size="xs" />
+                      )}
+                      <span className="truncate">
+                        {item.desiredQuantity}× {item.cardName}
+                      </span>
+                    </button>
                     <select
                       value={item.priority}
                       onChange={(e) =>
@@ -233,6 +295,13 @@ export default function WishlistPage() {
             </div>
           ))}
         </div>
+      )}
+      {inspectCard && (
+        <CardDetailModal
+          card={inspectCard}
+          onClose={() => setInspectCard(null)}
+          onUpdated={loadWishlist}
+        />
       )}
     </div>
   );

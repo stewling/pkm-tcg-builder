@@ -5,6 +5,7 @@ import {
   cards,
   cardSets,
   collectionItems,
+  customCollections,
   users,
   userSettings,
   wishlistItems,
@@ -81,14 +82,16 @@ export async function GET() {
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(inArray(wishlistItems.userId, allParticipantIds));
 
-  // Fetch ungraded collection rows for all opted-in participants
-  const allCols = await db
+  // Fetch playable ungraded collection rows for all opted-in participants (excluding collector-only cards!)
+  const allColsRaw = await db
     .select({
       userId: collectionItems.userId,
       cardId: collectionItems.cardId,
       quantity: collectionItems.quantity,
       forTradeQty: collectionItems.forTradeQty,
       variant: collectionItems.variant,
+      excludeFromDecks: collectionItems.excludeFromDecks,
+      customColExcludesDecks: customCollections.excludeFromDecks,
       cardName: cards.name,
       localId: cards.localId,
       setName: cardSets.name,
@@ -98,12 +101,20 @@ export async function GET() {
     .from(collectionItems)
     .innerJoin(cards, eq(collectionItems.cardId, cards.id))
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
+    .leftJoin(
+      customCollections,
+      eq(collectionItems.customCollectionId, customCollections.id)
+    )
     .where(
       and(
         inArray(collectionItems.userId, allParticipantIds),
         eq(collectionItems.isGraded, false)
       )
     );
+
+  const allCols = allColsRaw.filter(
+    (c) => !c.excludeFromDecks && !c.customColExcludesDecks
+  );
 
   // Compute tradeable spares map per user: userId -> cardId -> qty
   const autoOfferByUser = new Map<string, boolean>([

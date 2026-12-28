@@ -6,6 +6,7 @@ import {
   cards,
   cardSets,
   collectionItems,
+  customCollections,
   deckCards,
   decks,
   formatRules,
@@ -22,6 +23,7 @@ import { exportDeckToPtcgl } from "@/lib/ptcgl";
 import {
   computeCrossDeckOverlaps,
   computeDeckConsistency,
+  evaluateDeckPlayability,
   validateDeck,
   type DeckFormat,
   type FormatRuleConfig,
@@ -134,18 +136,25 @@ export async function GET(
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(eq(deckCards.deckId, deck.id));
 
-  // Fetch ALL collection items (separating playable UNGRADED vs collector-only GRADED)
+  // Fetch ALL collection items (separating playable copies vs graded slabs & collector-only custom collections)
   const colRows = await db
     .select({
       cardId: collectionItems.cardId,
       cardName: cards.name,
       isGraded: collectionItems.isGraded,
+      excludeFromDecks: collectionItems.excludeFromDecks,
+      customColName: customCollections.name,
+      customColExcludesDecks: customCollections.excludeFromDecks,
       gradingCompany: collectionItems.gradingCompany,
       gradeValue: collectionItems.gradeValue,
       quantity: collectionItems.quantity,
     })
     .from(collectionItems)
     .innerJoin(cards, eq(collectionItems.cardId, cards.id))
+    .leftJoin(
+      customCollections,
+      eq(collectionItems.customCollectionId, customCollections.id)
+    )
     .where(eq(collectionItems.userId, user.id));
 
   const ownedUngradedByCardId = new Map<string, number>();
@@ -157,6 +166,12 @@ export async function GET(
     if (r.isGraded) {
       const list = gradedInfoByName.get(key) ?? [];
       list.push(`${r.quantity}× ${r.gradingCompany ?? "Graded"} ${r.gradeValue ?? ""}`.trim());
+      gradedInfoByName.set(key, list);
+    } else if (r.excludeFromDecks || r.customColExcludesDecks) {
+      const list = gradedInfoByName.get(key) ?? [];
+      list.push(
+        `${r.quantity}× Collector Only${r.customColName ? ` (${r.customColName})` : ""}`
+      );
       gradedInfoByName.set(key, list);
     } else {
       ownedUngradedByCardId.set(
@@ -193,21 +208,23 @@ export async function GET(
     ownedUngradedByName,
   });
 
-  const consistency = computeDeckConsistency(
-    rows.map((r) => ({
-      quantity: r.quantity,
-      card: {
-        id: r.cardId,
-        name: r.name,
-        supertype: r.supertype,
-        subtypes: r.subtypes,
-        types: r.types,
-        evolvesFrom: r.evolvesFrom,
-        roleTags: r.roleTags,
-        attacks: r.attacks,
-      },
-    }))
-  );
+  const deckEntriesForEval = rows.map((r) => ({
+    quantity: r.quantity,
+    card: {
+      id: r.cardId,
+      name: r.name,
+      supertype: r.supertype,
+      subtypes: r.subtypes,
+      types: r.types,
+      evolvesFrom: r.evolvesFrom,
+      roleTags: r.roleTags,
+      attacks: r.attacks,
+      rulesText: r.rulesText,
+    },
+  }));
+
+  const consistency = computeDeckConsistency(deckEntriesForEval);
+  const playability = evaluateDeckPlayability(deckEntriesForEval);
 
   // Cross-deck physical reuse alerts across user's active saved decks
   const activeDecks = await db
@@ -310,6 +327,7 @@ export async function GET(
     cards: enrichedCards,
     validation,
     consistency,
+    playability,
     overlapAlerts,
     ptcglExport,
   });

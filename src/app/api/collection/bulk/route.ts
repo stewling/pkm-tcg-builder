@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { cards, collectionItems } from "@/db/schema";
+import { cards, collectionItems, customCollections } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 
 const bulkItemSchema = z.object({
@@ -12,6 +12,9 @@ const bulkItemSchema = z.object({
     .default("normal"),
   condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).default("NM"),
   isGraded: z.boolean().default(false),
+  isFavorite: z.boolean().default(false),
+  excludeFromDecks: z.boolean().default(false),
+  customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().max(30).nullable().optional(),
   gradeValue: z.string().max(20).nullable().optional(),
   quantity: z.number().int().min(1).max(999).default(1),
@@ -41,6 +44,26 @@ export async function POST(req: NextRequest) {
   let imported = 0;
   let skipped = 0;
 
+  // Pre-verify any customCollectionId belongs to the authenticated user
+  const validColIds = new Set<string>();
+  const requestedColIds = Array.from(
+    new Set(
+      parsed.data.items
+        .map((i) => i.customCollectionId)
+        .filter((x): x is string => Boolean(x))
+    )
+  );
+  for (const cid of requestedColIds) {
+    const [col] = await db
+      .select({ id: customCollections.id })
+      .from(customCollections)
+      .where(
+        and(eq(customCollections.id, cid), eq(customCollections.userId, user.id))
+      )
+      .limit(1);
+    if (col) validColIds.add(col.id);
+  }
+
   for (const item of parsed.data.items) {
     const [exists] = await db
       .select({ id: cards.id })
@@ -52,44 +75,61 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
-    const [existing] = await db
-      .select()
-      .from(collectionItems)
-      .where(
-        and(
-          eq(collectionItems.userId, user.id),
-          eq(collectionItems.cardId, item.cardId),
-          eq(collectionItems.variant, item.variant),
-          eq(collectionItems.condition, item.condition),
-          eq(collectionItems.isGraded, item.isGraded)
-        )
-      )
-      .limit(1);
+    const colId =
+      item.customCollectionId && validColIds.has(item.customCollectionId)
+        ? item.customCollectionId
+        : null;
 
-    if (existing && !item.isGraded) {
-      await db
-        .update(collectionItems)
-        .set({
-          quantity: existing.quantity + item.quantity,
-          updatedAt: new Date(),
-        })
+    if (!item.isGraded && !colId) {
+      const [existing] = await db
+        .select()
+        .from(collectionItems)
         .where(
-          and(eq(collectionItems.id, existing.id), eq(collectionItems.userId, user.id))
-        );
-    } else {
-      await db.insert(collectionItems).values({
-        userId: user.id,
-        cardId: item.cardId,
-        variant: item.variant,
-        condition: item.condition,
-        isGraded: item.isGraded,
-        gradingCompany: item.isGraded ? item.gradingCompany ?? "ACE" : null,
-        gradeValue: item.isGraded ? item.gradeValue ?? "10" : null,
-        quantity: item.quantity,
-        binderTag: item.binderTag,
-        updatedAt: new Date(),
-      });
+          and(
+            eq(collectionItems.userId, user.id),
+            eq(collectionItems.cardId, item.cardId),
+            eq(collectionItems.variant, item.variant),
+            eq(collectionItems.condition, item.condition),
+            eq(collectionItems.isGraded, false),
+            eq(collectionItems.excludeFromDecks, item.excludeFromDecks)
+          )
+        )
+        .limit(1);
+
+      if (existing && !existing.customCollectionId) {
+        await db
+          .update(collectionItems)
+          .set({
+            quantity: existing.quantity + item.quantity,
+            isFavorite: existing.isFavorite || item.isFavorite,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(collectionItems.id, existing.id),
+              eq(collectionItems.userId, user.id)
+            )
+          );
+        imported += 1;
+        continue;
+      }
     }
+
+    await db.insert(collectionItems).values({
+      userId: user.id,
+      cardId: item.cardId,
+      customCollectionId: colId,
+      variant: item.variant,
+      condition: item.condition,
+      isGraded: item.isGraded,
+      isFavorite: item.isFavorite,
+      excludeFromDecks: item.excludeFromDecks,
+      gradingCompany: item.isGraded ? item.gradingCompany ?? "ACE" : null,
+      gradeValue: item.isGraded ? item.gradeValue ?? "10" : null,
+      quantity: item.quantity,
+      binderTag: item.binderTag,
+      updatedAt: new Date(),
+    });
     imported += 1;
   }
 

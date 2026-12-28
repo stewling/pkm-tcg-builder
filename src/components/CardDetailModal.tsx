@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
-import { Award, Heart, Plus, ShieldAlert, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Award, FolderHeart, Heart, Lock, Plus, ShieldAlert, Star, X } from "lucide-react";
 import { UkSinglesLinks } from "./UkSinglesLinks";
+import { EnergyBadge, EnergyCost } from "./EnergyBadge";
+import { HoloCard, isCardHolographic } from "./HoloCard";
 import type { CardAbility, CardAttack } from "@/db/schema";
 
 export interface ExplorerCard {
@@ -45,6 +47,12 @@ export function CardDetailModal({
   const [condition, setCondition] = useState("NM");
   const [quantity, setQuantity] = useState(1);
   const [isGraded, setIsGraded] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [excludeFromDecks, setExcludeFromDecks] = useState(false);
+  const [customCollectionId, setCustomCollectionId] = useState<string>("");
+  const [customCollections, setCustomCollections] = useState<
+    Array<{ id: string; name: string; excludeFromDecks: boolean }>
+  >([]);
   const [gradingCompany, setGradingCompany] = useState("ACE");
   const [gradeValue, setGradeValue] = useState("10");
   const [forTradeQty, setForTradeQty] = useState(0);
@@ -52,6 +60,17 @@ export function CardDetailModal({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [wished, setWished] = useState(Boolean(card.inWishlist));
+
+  useEffect(() => {
+    fetch("/api/custom-collections")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d?.collections && setCustomCollections(d.collections))
+      .catch(() => {});
+  }, []);
+
+  const selectedCol = customCollections.find((c) => c.id === customCollectionId);
+  const effectiveDeckExcluded =
+    isGraded || excludeFromDecks || Boolean(selectedCol?.excludeFromDecks);
 
   const addToCollection = async () => {
     setSaving(true);
@@ -65,10 +84,13 @@ export function CardDetailModal({
           variant,
           condition,
           isGraded,
+          isFavorite,
+          excludeFromDecks,
+          customCollectionId: customCollectionId || null,
           gradingCompany: isGraded ? gradingCompany : null,
           gradeValue: isGraded ? gradeValue : null,
           quantity,
-          forTradeQty: isGraded ? 0 : forTradeQty,
+          forTradeQty: effectiveDeckExcluded ? 0 : forTradeQty,
           binderTag,
         }),
       });
@@ -79,7 +101,7 @@ export function CardDetailModal({
         setFeedback(
           isGraded
             ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
-            : `Added ${quantity}× ${card.name} (${variant}) to your collection!`
+            : `Added ${quantity}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
         );
         onUpdated?.();
       }
@@ -143,35 +165,31 @@ export function CardDetailModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex flex-col items-center">
-            <img
+            <HoloCard
               src={card.highResUrl || card.thumbUrl}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src =
-                  card.thumbUrl || "/card-placeholder.svg";
-              }}
+              fallbackSrc={card.thumbUrl || "/card-placeholder.svg"}
               alt={card.name}
-              className="w-56 sm:w-full max-w-[260px] rounded-xl shadow-lg"
+              holo={isCardHolographic({
+                variant,
+                rarity: card.rarity,
+                name: card.name,
+                subtypes: card.subtypes,
+              })}
+              tiltMax={13}
+              loading="eager"
+              className="w-56 sm:w-full max-w-[260px] aspect-[245/342] rounded-xl shadow-xl"
             />
             <div className="flex flex-wrap gap-1.5 mt-3 justify-center">
               {card.hp ? (
                 <span
-                  className="text-xs px-2 py-0.5 rounded-full font-semibold"
+                  className="text-xs px-2.5 py-0.5 rounded-full font-bold border"
                   style={{ backgroundColor: "var(--surface-2)" }}
                 >
                   HP {card.hp}
                 </span>
               ) : null}
               {card.types.map((t) => (
-                <span
-                  key={t}
-                  className="text-xs px-2 py-0.5 rounded-full font-semibold"
-                  style={{
-                    backgroundColor: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  {t}
-                </span>
+                <EnergyBadge key={t} type={t} />
               ))}
               {card.subtypes.map((s) => (
                 <span
@@ -216,14 +234,12 @@ export function CardDetailModal({
                     className="p-2.5 rounded-xl text-xs"
                     style={{ backgroundColor: "var(--surface-2)" }}
                   >
-                    <div className="flex justify-between font-bold">
-                      <span>
-                        {atk.name}{" "}
-                        <span className="opacity-65 font-normal">
-                          [{atk.cost.join(", ") || "Free"}]
-                        </span>
-                      </span>
-                      <span>{atk.damage}</span>
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <EnergyCost cost={atk.cost} size="xs" />
+                        <span>{atk.name}</span>
+                      </div>
+                      <span className="shrink-0 font-extrabold">{atk.damage}</span>
                     </div>
                     {atk.effect && (
                       <p className="mt-0.5 opacity-85">{atk.effect}</p>
@@ -309,8 +325,58 @@ export function CardDetailModal({
                 </div>
               </div>
 
+              {/* Optional Custom Collection + Favourite + Collector-Only Lock */}
+              {customCollections.length > 0 && (
+                <div>
+                  <label className="text-[11px] opacity-75 flex items-center gap-1">
+                    <FolderHeart className="w-3.5 h-3.5" />
+                    <span>Custom Collection (also stays in My Collection)</span>
+                  </label>
+                  <select
+                    value={customCollectionId}
+                    onChange={(e) => setCustomCollectionId(e.target.value)}
+                    className="input-field text-xs mt-0.5"
+                  >
+                    <option value="">None (Main Binder Only)</option>
+                    {customCollections.map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.name}
+                        {col.excludeFromDecks ? " (Not used in decks)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-x-4 gap-y-2 pt-0.5">
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isFavorite}
+                    onChange={(e) => setIsFavorite(e.target.checked)}
+                    className="w-4 h-4 accent-current"
+                  />
+                  <Star className="w-4 h-4" />
+                  <span className="font-medium">Add to Favourites</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={excludeFromDecks || Boolean(selectedCol?.excludeFromDecks)}
+                    disabled={Boolean(selectedCol?.excludeFromDecks)}
+                    onChange={(e) => setExcludeFromDecks(e.target.checked)}
+                    className="w-4 h-4 accent-current"
+                  />
+                  <Lock className="w-4 h-4" />
+                  <span className="font-medium">
+                    Collector Only (Do not use in decks)
+                  </span>
+                </label>
+              </div>
+
               {/* Optional Graded Slab Toggle */}
-              <label className="flex items-center gap-2 text-xs cursor-pointer pt-1">
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isGraded}
@@ -353,7 +419,7 @@ export function CardDetailModal({
                     </span>
                   </p>
                 </div>
-              ) : (
+              ) : !effectiveDeckExcluded ? (
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-[11px] opacity-75">
                     Spares marked For Trade
@@ -371,6 +437,16 @@ export function CardDetailModal({
                     className="input-field text-xs w-20"
                   />
                 </div>
+              ) : (
+                <p
+                  className="text-[11px] flex items-start gap-1.5"
+                  style={{ color: "var(--warning)" }}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Marked Collector Only — stays in your binder &amp; stats, excluded from Deck Builder and Trade auto-offers.
+                  </span>
+                </p>
               )}
 
               <div className="flex gap-2 pt-1">

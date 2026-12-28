@@ -98,13 +98,26 @@ CREATE TABLE IF NOT EXISTS card_fingerprints (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS custom_collections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS custom_collections_user_id_idx ON custom_collections(user_id);
+
 CREATE TABLE IF NOT EXISTS collection_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL,
   variant TEXT NOT NULL DEFAULT 'normal',
   condition TEXT NOT NULL DEFAULT 'NM',
   is_graded BOOLEAN NOT NULL DEFAULT FALSE,
+  is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
+  exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE,
   grading_company TEXT,
   grade_value TEXT,
   quantity INTEGER NOT NULL DEFAULT 1,
@@ -113,8 +126,12 @@ CREATE TABLE IF NOT EXISTS collection_items (
   notes TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS collection_user_id_idx ON collection_items(user_id);
 CREATE INDEX IF NOT EXISTS collection_user_card_idx ON collection_items(user_id, card_id);
+CREATE INDEX IF NOT EXISTS collection_custom_col_idx ON collection_items(custom_collection_id);
 
 CREATE TABLE IF NOT EXISTS wishlist_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

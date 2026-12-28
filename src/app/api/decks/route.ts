@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { cards, collectionItems, deckCards, decks } from "@/db/schema";
+import {
+  cards,
+  collectionItems,
+  customCollections,
+  deckCards,
+  decks,
+} from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
 import { isBasicEnergy } from "@/lib/role-tagger";
 import {
@@ -67,24 +73,27 @@ export async function GET() {
     .innerJoin(cards, eq(deckCards.cardId, cards.id))
     .where(inArray(deckCards.deckId, deckIds));
 
-  // Fetch user's UNGRADED collection only (graded slabs strictly excluded from playable pool!)
+  // Fetch user's PLAYABLE collection only (excludes graded slabs, collector-only locks, and excluded custom collections)
   const ungradedRows = await db
     .select({
       cardId: collectionItems.cardId,
       cardName: cards.name,
       quantity: collectionItems.quantity,
+      isGraded: collectionItems.isGraded,
+      excludeFromDecks: collectionItems.excludeFromDecks,
+      customColExcludesDecks: customCollections.excludeFromDecks,
     })
     .from(collectionItems)
     .innerJoin(cards, eq(collectionItems.cardId, cards.id))
-    .where(
-      and(
-        eq(collectionItems.userId, user.id),
-        eq(collectionItems.isGraded, false)
-      )
-    );
+    .leftJoin(
+      customCollections,
+      eq(collectionItems.customCollectionId, customCollections.id)
+    )
+    .where(eq(collectionItems.userId, user.id));
 
   const ownedByName = new Map<string, number>();
   for (const r of ungradedRows) {
+    if (r.isGraded || r.excludeFromDecks || r.customColExcludesDecks) continue;
     const key = r.cardName.trim().toLowerCase();
     ownedByName.set(key, (ownedByName.get(key) ?? 0) + r.quantity);
   }

@@ -4,7 +4,11 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, wishlistItems } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
-import { toCardThumbUrl } from "@/lib/media-cache";
+import {
+  getCardHighResRelativePath,
+  toCardThumbUrl,
+  toMediaUrl,
+} from "@/lib/media-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -61,8 +65,20 @@ export async function GET() {
       ptcgoCode: cardSets.ptcgoCode,
       rarity: cards.rarity,
       supertype: cards.supertype,
+      subtypes: cards.subtypes,
+      hp: cards.hp,
+      types: cards.types,
+      evolvesFrom: cards.evolvesFrom,
+      abilities: cards.abilities,
+      attacks: cards.attacks,
+      retreatCost: cards.retreatCost,
+      regulationMark: cards.regulationMark,
+      roleTags: cards.roleTags,
+      rulesText: cards.rulesText,
       imageSmall: cards.imageSmall,
+      imageLarge: cards.imageLarge,
       localThumbPath: cards.localThumbPath,
+      localHighResPath: cards.localHighResPath,
     })
     .from(wishlistItems)
     .innerJoin(cards, eq(wishlistItems.cardId, cards.id))
@@ -79,6 +95,13 @@ export async function GET() {
         localThumbPath: r.localThumbPath,
         imageSmall: r.imageSmall,
       }),
+      highResUrl:
+        r.imageLarge || r.imageSmall
+          ? toMediaUrl(
+              r.localHighResPath ||
+                getCardHighResRelativePath(r.setId, r.cardId)
+            )
+          : "/card-placeholder.svg",
     })),
   });
 }
