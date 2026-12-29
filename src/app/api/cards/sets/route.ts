@@ -3,7 +3,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, cardSets, collectionItems } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { toSetAssetUrl } from "@/lib/media-cache";
+import { getSetAssetRelativePath, toSetAssetUrl } from "@/lib/media-cache";
 import { round2 } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
@@ -109,12 +109,9 @@ export async function GET() {
 
       return {
         ...s,
-        logoSrc: toSetAssetUrl({
-          setId: s.id,
-          kind: "logo",
-          localPath: s.localLogoPath,
-          remoteUrl: s.logoUrl,
-        }),
+        logoSrc: s.localLogoPath
+          ? `/api/media/${s.localLogoPath.replace(/^\/+/, "")}`
+          : `/api/media/${getSetAssetRelativePath(s.id, "logo")}`,
         symbolSrc: toSetAssetUrl({
           setId: s.id,
           kind: "symbol",

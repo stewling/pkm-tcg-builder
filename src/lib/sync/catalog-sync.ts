@@ -416,6 +416,278 @@ async function urlReturnsImage(url: string): Promise<boolean> {
 }
 
 /**
+ * Queries the public Bulbagarden Archives MediaWiki API for an official transparent PNG logo
+ * for any English Pokémon TCG set (including brand-new 2025/2026 sets like Delta Reign,
+ * Temporal Forces, 30th Celebration, and MEP Black Star Promos).
+ */
+export async function fetchBulbagardenSetLogoUrl(
+  setName: string
+): Promise<string | null> {
+  const clean = setName
+    .replace(/^Pokémon\s+TCG[:\-—\s]+/i, "")
+    .replace(/[—–]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length < 3) return null;
+
+  const slug = clean.replace(/\s+/g, "_");
+  const baseApi = "https://archives.bulbagarden.net/w/api.php";
+
+  // 1) Direct exact-filename lookup across standard Bulbagarden naming patterns
+  const candidateTitles = [
+    `File:${slug}_Logo.png`,
+    `File:${slug}_logo.png`,
+    `File:${slug}_EN_Logo.png`,
+    `File:Mega_Evolution_${slug}_Logo.png`,
+    `File:Scarlet_&_Violet_${slug}_Logo.png`,
+    `File:Sword_&_Shield_${slug}_Logo.png`,
+    `File:TCG_${slug}_Logo.png`,
+  ];
+
+  type WikiImageInfoResponse = {
+    query?: {
+      pages?: Record<
+        string,
+        {
+          title?: string;
+          missing?: string;
+          imageinfo?: Array<{ url?: string }>;
+        }
+      >;
+    };
+  };
+
+  const direct = await fetchJson<WikiImageInfoResponse>(
+    `${baseApi}?action=query&titles=${encodeURIComponent(candidateTitles.join("|"))}&prop=imageinfo&iiprop=url&format=json`
+  );
+  if (direct?.query?.pages) {
+    for (const page of Object.values(direct.query.pages)) {
+      const url = page.imageinfo?.[0]?.url;
+      if (url && /\.(png|webp|svg)$/i.test(url)) {
+        return url;
+      }
+    }
+  }
+
+  // 2) MediaWiki File-namespace search fallback (catches accented/alternate filenames)
+  type WikiSearchResponse = {
+    query?: {
+      search?: Array<{ title?: string }>;
+    };
+  };
+  const searchRes = await fetchJson<WikiSearchResponse>(
+    `${baseApi}?action=query&list=search&srnamespace=6&srlimit=6&srsearch=${encodeURIComponent(`"${clean}" logo`)}&format=json`
+  );
+  const hits = searchRes?.query?.search ?? [];
+  const preferredTitles = hits
+    .map((h) => h.title ?? "")
+    .filter(
+      (t) =>
+        /logo/i.test(t) &&
+        /\.(png|webp)$/i.test(t) &&
+        !/jp|japanese|ko|korean|zh|chinese|fr|de|es|it|pt|symbol/i.test(t)
+    )
+    .slice(0, 3);
+
+  if (preferredTitles.length > 0) {
+    const infoRes = await fetchJson<WikiImageInfoResponse>(
+      `${baseApi}?action=query&titles=${encodeURIComponent(preferredTitles.join("|"))}&prop=imageinfo&iiprop=url&format=json`
+    );
+    if (infoRes?.query?.pages) {
+      for (const page of Object.values(infoRes.query.pages)) {
+        const url = page.imageinfo?.[0]?.url;
+        if (url && /\.(png|webp)$/i.test(url)) {
+          return url;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Dedicated set-logo repair pass: finds, downloads, and caches official logos locally
+ * for EVERY UK set still missing a cached logo (even when its card scans are already present,
+ * e.g. Temporal Forces, Delta Reign, 30th Celebration, MEP Promos).
+ * Uses: existing URL -> TCGdex -> GitHub PokemonTCG/pokemon-tcg-data -> Bulbagarden Archives.
+ */
+async function enrichMissingSetLogos(): Promise<number> {
+  const allSets = await db
+    .select({
+      id: cardSets.id,
+      name: cardSets.name,
+      ptcgoCode: cardSets.ptcgoCode,
+      releaseDate: cardSets.releaseDate,
+      totalCount: cardSets.totalCount,
+      logoUrl: cardSets.logoUrl,
+      symbolUrl: cardSets.symbolUrl,
+      localLogoPath: cardSets.localLogoPath,
+    })
+    .from(cardSets)
+    .orderBy(sql`${cardSets.releaseDate} DESC`);
+
+  // Check which sets lack an actual cached logo file on disk
+  const needingLogo: typeof allSets = [];
+  for (const s of allSets) {
+    if (s.localLogoPath) {
+      const primary = resolveSafeMediaPath(s.localLogoPath.split("/"));
+      const tmp = resolveSafeMediaPath(
+        s.localLogoPath.split("/"),
+        "/tmp/pkm-media-cache"
+      );
+      const ok =
+        (primary ? await fileExists(primary) : false) ||
+        (tmp ? await fileExists(tmp) : false);
+      if (ok) continue;
+    }
+    needingLogo.push(s);
+  }
+
+  if (needingLogo.length === 0) return 0;
+
+  console.log(
+    `[sync:set-logos] Backfilling official set logos for ${needingLogo.length} UK sets...`
+  );
+
+  // Load GitHub pokemon-tcg-data set list once for fast batch logo matching
+  const refSets =
+    (await fetchJson<PtcgSetItem[]>(`${GITHUB_PTCG_DATA_BASE}/sets/en.json`)) ??
+    [];
+
+  let fixed = 0;
+
+  await runWithConcurrency(needingLogo, 5, async (s) => {
+    const rel = getSetAssetRelativePath(s.id, "logo");
+    const candidateUrls: string[] = [];
+
+    // Tier 1: Existing logoUrl (.webp and .png variants)
+    if (s.logoUrl) {
+      candidateUrls.push(s.logoUrl);
+      if (s.logoUrl.endsWith(".webp")) {
+        candidateUrls.push(s.logoUrl.replace(/\.webp$/, ".png"));
+      }
+    }
+
+    // Tier 2: GitHub pokemon-tcg-data / images.pokemontcg.io (covers Temporal Forces & 140+ UK sets!)
+    if (refSets.length > 0) {
+      const targetCode = (s.ptcgoCode ?? "").trim().toLowerCase();
+      const targetNorm = normalizeSetTitle(s.name);
+      const targetDate = normalizeDateYmd(s.releaseDate);
+      const matched =
+        (targetCode
+          ? refSets.find(
+              (ps) => (ps.ptcgoCode ?? "").trim().toLowerCase() === targetCode
+            )
+          : undefined) ??
+        refSets.find(
+          (ps) =>
+            targetDate &&
+            normalizeDateYmd(ps.releaseDate) === targetDate &&
+            (ps.total === s.totalCount || ps.printedTotal === s.totalCount)
+        ) ??
+        refSets.find((ps) => {
+          const pNorm = normalizeSetTitle(ps.name);
+          return (
+            pNorm === targetNorm ||
+            (targetNorm.length >= 5 &&
+              (pNorm.includes(targetNorm) || targetNorm.includes(pNorm))) ||
+            setWordSimilarity(pNorm, targetNorm) >= 0.78
+          );
+        });
+
+      if (matched?.images?.logo) {
+        candidateUrls.push(matched.images.logo);
+      }
+      // Also backfill missing symbol URL if found
+      if (!s.symbolUrl && matched?.images?.symbol) {
+        await db
+          .update(cardSets)
+          .set({ symbolUrl: matched.images.symbol, updatedAt: new Date() })
+          .where(eq(cardSets.id, s.id))
+          .catch(() => {});
+      }
+    }
+
+    // Try Tier 1 & Tier 2 URLs first
+    const seen = new Set<string>();
+    for (const url of candidateUrls) {
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      const dl = await downloadAndCacheImage(url, rel, {
+        width: 280,
+        quality: 85,
+      });
+      if (dl.buffer) {
+        await db
+          .update(cardSets)
+          .set({
+            logoUrl: url,
+            localLogoPath: dl.saved ? rel : s.localLogoPath,
+            updatedAt: new Date(),
+          })
+          .where(eq(cardSets.id, s.id));
+        fixed += 1;
+        return;
+      }
+    }
+
+    // Tier 3: Live TCGdex /sets/{id} check
+    const tcgdexDetail = await fetchJson<TcgdexSetDetail>(
+      `${TCGDEX_BASE}/sets/${encodeURIComponent(s.id)}`
+    );
+    if (tcgdexDetail?.logo) {
+      for (const ext of [".webp", ".png"]) {
+        const url = `${tcgdexDetail.logo}${ext}`;
+        if (seen.has(url)) continue;
+        seen.add(url);
+        const dl = await downloadAndCacheImage(url, rel, {
+          width: 280,
+          quality: 85,
+        });
+        if (dl.buffer) {
+          await db
+            .update(cardSets)
+            .set({
+              logoUrl: url,
+              localLogoPath: dl.saved ? rel : s.localLogoPath,
+              updatedAt: new Date(),
+            })
+            .where(eq(cardSets.id, s.id));
+          fixed += 1;
+          return;
+        }
+      }
+    }
+
+    // Tier 4: Bulbagarden Archives official transparent PNG logos (Delta Reign, 30th Celebration, MEP, etc.)
+    const bulbaUrl = await fetchBulbagardenSetLogoUrl(s.name);
+    if (bulbaUrl) {
+      const dl = await downloadAndCacheImage(bulbaUrl, rel, {
+        width: 280,
+        quality: 85,
+      });
+      if (dl.buffer) {
+        await db
+          .update(cardSets)
+          .set({
+            logoUrl: bulbaUrl,
+            localLogoPath: dl.saved ? rel : s.localLogoPath,
+            updatedAt: new Date(),
+          })
+          .where(eq(cardSets.id, s.id));
+        fixed += 1;
+      }
+    }
+  });
+
+  if (fixed > 0) {
+    console.log(`[sync:set-logos] Cached official logos locally for ${fixed} UK sets.`);
+  }
+  return fixed;
+}
+
+/**
  * Enriches sets whose cards are missing artwork OR had dead/404 TCGdex URLs
  * (local_thumb_path = '' and no visual fingerprint) using:
  *  1) Static GitHub archive `PokemonTCG/pokemon-tcg-data` (zero API key, zero rate limits,
@@ -1533,6 +1805,13 @@ export async function syncUkCatalog(options?: {
     stats.artworkEnriched += ptcgArtFixed;
   } catch (err) {
     console.warn("[sync:artwork-fallback] Fallback enrichment warning:", String(err));
+  }
+
+  // Pass C2: Dedicated set-logo backfill (Temporal Forces, Delta Reign, MEP, etc.)
+  try {
+    await enrichMissingSetLogos();
+  } catch (err) {
+    console.warn("[sync:set-logos] Warning:", String(err));
   }
 
   // Pass D: Immediately cache & fingerprint any cards rescued in Pass C

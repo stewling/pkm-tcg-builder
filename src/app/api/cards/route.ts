@@ -27,6 +27,8 @@ export async function GET(req: NextRequest) {
   const typeFilter = (sp.get("type") ?? "").trim();
   const regulationMark = (sp.get("regulationMark") ?? "").trim();
   const hideOwned = sp.get("hideOwned") === "true";
+  const sort = (sp.get("sort") ?? "").trim(); // "" | "price_desc" | "price_asc" | "name_asc" | "set_order"
+  const minPriceGbp = Number.parseFloat(sp.get("minPriceGbp") ?? "");
   const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
   const showAll = sp.get("showAll") === "true" || Boolean(setId);
   const requestedLimit = Number.parseInt(sp.get("limit") ?? "24", 10) || 24;
@@ -56,6 +58,11 @@ export async function GET(req: NextRequest) {
   if (hideOwned && user) {
     conditions.push(
       sql`NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = ${user.id} AND ci.card_id = ${cards.id} AND ci.quantity > 0)`
+    );
+  }
+  if (Number.isFinite(minPriceGbp) && minPriceGbp > 0) {
+    conditions.push(
+      sql`${cards.priceAvgPence} >= ${Math.round(minPriceGbp * 100)}`
     );
   }
 
@@ -142,17 +149,30 @@ export async function GET(req: NextRequest) {
     .innerJoin(cardSets, eq(cards.setId, cardSets.id))
     .where(whereClause)
     .orderBy(
-      ...(setId
+      ...(sort === "price_desc"
         ? [
-            sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
-            asc(cards.localId),
-          ]
-        : [
-            sql`CASE WHEN ${cards.localThumbPath} <> '' OR ${cards.imageSmall} <> '' THEN 0 ELSE 1 END`,
+            sql`${cards.priceAvgPence} DESC NULLS LAST`,
             desc(cardSets.releaseDate),
-            sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
-            asc(cards.localId),
-          ])
+            asc(cards.name),
+          ]
+        : sort === "price_asc"
+          ? [
+              sql`${cards.priceAvgPence} ASC NULLS LAST`,
+              asc(cards.name),
+            ]
+          : sort === "name_asc"
+            ? [asc(cards.name), desc(cardSets.releaseDate)]
+            : setId || sort === "set_order"
+              ? [
+                  sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
+                  asc(cards.localId),
+                ]
+              : [
+                  sql`CASE WHEN ${cards.localThumbPath} <> '' OR ${cards.imageSmall} <> '' THEN 0 ELSE 1 END`,
+                  desc(cardSets.releaseDate),
+                  sql`NULLIF(regexp_replace(${cards.localId}, '[^0-9]', '', 'g'), '')::int NULLS LAST`,
+                  asc(cards.localId),
+                ])
     );
 
   let rows;

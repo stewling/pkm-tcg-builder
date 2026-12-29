@@ -111,6 +111,22 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(NativeScannerBridge(), "PkmNativeScanner")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                persistSessionCookies()
+            }
+
+            // Catches Next.js SPA client-side route transitions (e.g. /login -> /collection)
+            // where onPageFinished doesn't fire, guaranteeing the login cookie flushes to disk immediately!
+            override fun doUpdateVisitedHistory(
+                view: WebView?,
+                url: String?,
+                isReload: Boolean
+            ) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                persistSessionCookies()
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -195,6 +211,7 @@ class MainActivity : AppCompatActivity() {
         if (savedUrl.isBlank()) {
             promptForServerUrl(isInitial = true)
         } else {
+            restoreSessionCookieIfMissing(savedUrl)
             webView.loadUrl(savedUrl)
             // Proactively request Camera permission nicely on first launch if not granted yet
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
@@ -202,6 +219,64 @@ class MainActivity : AppCompatActivity() {
             ) {
                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        persistSessionCookies()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        persistSessionCookies()
+    }
+
+    /**
+     * Flushes Android WebView's CookieManager SQLite store immediately AND mirrors the
+     * pkm_tcg_session token into SharedPreferences so HyperOS / Android process kills
+     * can NEVER wipe your 30-day login session.
+     */
+    private fun persistSessionCookies() {
+        val baseUrl = getSavedServerUrl()
+        if (baseUrl.isBlank()) return
+        try {
+            val cm = CookieManager.getInstance()
+            cm.flush()
+            val rawCookies = cm.getCookie(baseUrl) ?: ""
+            val sessionPair = rawCookies.split(";")
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("pkm_tcg_session=") }
+            if (!sessionPair.isNullOrBlank()) {
+                val token = sessionPair.substringAfter("pkm_tcg_session=").trim()
+                if (token.isNotEmpty()) {
+                    prefs.edit().putString("saved_session_token", token).apply()
+                } else {
+                    prefs.edit().remove("saved_session_token").apply()
+                }
+            } else if (webView.url?.contains("/login") == true) {
+                // User explicitly logged out or session expired on server -> clear backup token
+                prefs.edit().remove("saved_session_token").apply()
+            }
+        } catch (_: Exception) {
+            // Non-fatal
+        }
+    }
+
+    private fun restoreSessionCookieIfMissing(baseUrl: String) {
+        try {
+            val cm = CookieManager.getInstance()
+            val existing = cm.getCookie(baseUrl) ?: ""
+            if (existing.contains("pkm_tcg_session=")) return
+            val savedToken = prefs.getString("saved_session_token", "")?.trim() ?: ""
+            if (savedToken.isEmpty()) return
+            val secureAttr = if (baseUrl.startsWith("https://")) "; Secure" else ""
+            val cookieStr =
+                "pkm_tcg_session=$savedToken; Path=/; Max-Age=2592000; SameSite=Lax$secureAttr"
+            cm.setCookie(baseUrl, cookieStr)
+            cm.flush()
+        } catch (_: Exception) {
+            // Non-fatal
         }
     }
 
@@ -230,7 +305,13 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     "https://$raw"
                 }
-                prefs.edit().putString("server_url", normalized).apply()
+                val prevUrl = getSavedServerUrl()
+                val editor = prefs.edit().putString("server_url", normalized)
+                if (prevUrl != normalized) {
+                    editor.remove("saved_session_token")
+                }
+                editor.apply()
+                restoreSessionCookieIfMissing(normalized)
                 webView.loadUrl(normalized)
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
                     PackageManager.PERMISSION_GRANTED
@@ -263,6 +344,7 @@ class MainActivity : AppCompatActivity() {
             promptForServerUrl(isInitial = false)
             return
         }
+        persistSessionCookies()
         val cookies = CookieManager.getInstance().getCookie(serverUrl) ?: ""
         val intent = Intent(this, NativeScannerActivity::class.java).apply {
             putExtra(NativeScannerActivity.EXTRA_SERVER_URL, serverUrl)

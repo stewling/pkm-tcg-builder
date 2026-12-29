@@ -3,8 +3,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Award,
+  Camera,
   Check,
   CheckSquare,
+  Flame,
+  Grid2X2,
+  Grid3X3,
   Heart,
   Layers,
   Minus,
@@ -25,7 +29,12 @@ interface SetOption {
   id: string;
   name: string;
   series: string;
+  releaseDate?: string;
   ptcgoCode: string;
+  logoSrc?: string;
+  standardTotal?: number;
+  standardOwned?: number;
+  missingCostGbp?: number | null;
 }
 
 const TYPES = [
@@ -50,6 +59,13 @@ export default function CardsExplorerPage() {
   const [setId, setSetId] = useState("");
   const [supertype, setSupertype] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [sortBy, setSortBy] = useState<
+    "" | "price_desc" | "price_asc" | "name_asc" | "set_order"
+  >("");
+  const [chaseOnly, setChaseOnly] = useState(false);
+  const [compactGrid, setCompactGrid] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoVersion, setLogoVersion] = useState(0);
   const [page, setPage] = useState(1);
   const [showAllMode, setShowAllMode] = useState(false);
   const [hideOwned, setHideOwned] = useState(false);
@@ -128,6 +144,8 @@ export default function CardsExplorerPage() {
       if (setId) params.set("setId", setId);
       if (supertype) params.set("supertype", supertype);
       if (typeFilter) params.set("type", typeFilter);
+      if (sortBy) params.set("sort", sortBy);
+      if (chaseOnly) params.set("minPriceGbp", "10");
       if (showAllMode && !setId) params.set("showAll", "true");
       if (hideOwned) params.set("hideOwned", "true");
 
@@ -141,7 +159,18 @@ export default function CardsExplorerPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, query, dexId, setId, supertype, typeFilter, showAllMode, hideOwned]);
+  }, [
+    page,
+    query,
+    dexId,
+    setId,
+    supertype,
+    typeFilter,
+    sortBy,
+    chaseOnly,
+    showAllMode,
+    hideOwned,
+  ]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -328,7 +357,29 @@ export default function CardsExplorerPage() {
   };
 
   const isSetSelected = Boolean(setId);
+  const activeSetObj = sets.find((s) => s.id === setId) ?? null;
   const showPagination = !isSetSelected && !showAllMode && totalPages > 1;
+
+  const uploadSetLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !activeSetObj) return;
+    setUploadingLogo(true);
+    try {
+      const form = new FormData();
+      form.append("image", file);
+      const res = await fetch(
+        `/api/admin/sets/${encodeURIComponent(activeSetObj.id)}/logo`,
+        { method: "POST", body: form }
+      );
+      if (res.ok) {
+        setLogoVersion((v) => v + 1);
+        showToast(`Updated official logo for ${activeSetObj.name}!`);
+      }
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
 
   return (
     <div className="space-y-4 pb-20">
@@ -393,6 +444,178 @@ export default function CardsExplorerPage() {
         </div>
       )}
 
+      {/* Visual Latest UK Sets Quick-Jump Carousel (when browsing All UK Sets) */}
+      {!isSetSelected && sets.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-0.5 text-xs">
+            <span className="font-bold opacity-80">
+              Latest UK Sets (Tap to Open)
+            </span>
+            <span className="text-[11px] opacity-65">
+              {sets.length} sets available
+            </span>
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto pb-1.5 snap-x">
+            {sets.slice(0, 14).map((s) => {
+              const totalInSet = s.standardTotal ?? 0;
+              const ownedInSet = s.standardOwned ?? 0;
+              const pct =
+                totalInSet > 0
+                  ? Math.round((ownedInSet / totalInSet) * 100)
+                  : 0;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setSetId(s.id);
+                    setPage(1);
+                    setSelectedQty({});
+                  }}
+                  className="snap-start shrink-0 w-36 card-surface card-interactive p-2.5 text-left flex flex-col justify-between gap-2"
+                >
+                  <div className="h-10 flex items-center justify-center">
+                    {s.logoSrc ? (
+                      <img
+                        src={s.logoSrc}
+                        alt={s.name}
+                        loading="lazy"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display =
+                            "none";
+                        }}
+                        className="max-h-10 max-w-full object-contain"
+                      />
+                    ) : null}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold leading-tight truncate">
+                      {s.name}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] opacity-75">
+                      <span>
+                        {ownedInSet}/{totalInSet}
+                      </span>
+                      <span
+                        className="font-bold"
+                        style={{
+                          color: pct > 0 ? "var(--success)" : "var(--text-muted)",
+                        }}
+                      >
+                        {pct}%
+                      </span>
+                    </div>
+                    <div className="h-1 rounded-full overflow-hidden bg-black/20">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.min(100, pct)}%`,
+                          backgroundColor: "var(--accent)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Active Set Hero Banner (Logo + Live Completion Bar + Missing Cost) */}
+      {activeSetObj && (() => {
+        const totalInSet = activeSetObj.standardTotal ?? cards.length;
+        const ownedInSet = activeSetObj.standardOwned ?? 0;
+        const pct =
+          totalInSet > 0 ? Math.round((ownedInSet / totalInSet) * 100) : 0;
+        return (
+          <div className="card-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              {activeSetObj.logoSrc && (
+                <img
+                  src={`${activeSetObj.logoSrc}${logoVersion ? `?v=${logoVersion}` : ""}`}
+                  alt={activeSetObj.name}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                  className="h-12 max-w-[120px] object-contain shrink-0"
+                />
+              )}
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-extrabold truncate">
+                    {activeSetObj.name}
+                  </h2>
+                  {activeSetObj.ptcgoCode && (
+                    <span
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      {activeSetObj.ptcgoCode}
+                    </span>
+                  )}
+                </div>
+                <div
+                  className="text-[11px] flex flex-wrap items-center gap-2"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>{activeSetObj.series}</span>
+                  {activeSetObj.releaseDate && (
+                    <span>· {activeSetObj.releaseDate}</span>
+                  )}
+                  <span>
+                    · <strong>{ownedInSet}/{totalInSet}</strong> owned ({pct}%)
+                  </span>
+                  {activeSetObj.missingCostGbp !== null &&
+                    activeSetObj.missingCostGbp !== undefined &&
+                    activeSetObj.missingCostGbp > 0 && (
+                      <span style={{ color: "var(--success)" }}>
+                        · Est. {formatGbp(activeSetObj.missingCostGbp)} to finish
+                      </span>
+                    )}
+                </div>
+                <div className="h-1.5 w-full max-w-xs rounded-full overflow-hidden bg-black/20">
+                  <div
+                    className="h-full progress-glow"
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isAdmin && (
+                <label className="btn-secondary text-[11px] px-2.5 py-1.5 min-h-[34px] inline-flex items-center gap-1 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{uploadingLogo ? "Uploading..." : "Set Logo"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingLogo}
+                    onChange={uploadSetLogo}
+                    className="hidden"
+                  />
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSetId("");
+                  setPage(1);
+                }}
+                className="btn-secondary text-[11px] px-2.5 py-1.5 min-h-[34px] inline-flex items-center gap-1"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>All Sets</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Filters */}
       <div className="card-surface p-3.5 space-y-3">
         {dexId && (
@@ -431,7 +654,7 @@ export default function CardsExplorerPage() {
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <select
             value={setId}
             onChange={(e) => {
@@ -450,61 +673,163 @@ export default function CardsExplorerPage() {
           </select>
 
           <select
-            value={supertype}
+            value={sortBy}
             onChange={(e) => {
-              setSupertype(e.target.value);
+              setSortBy(
+                e.target.value as
+                  | ""
+                  | "price_desc"
+                  | "price_asc"
+                  | "name_asc"
+                  | "set_order"
+              );
               setPage(1);
             }}
             className="input-field text-sm"
           >
-            <option value="">All Supertypes</option>
-            <option value="Pokemon">Pokémon</option>
-            <option value="Trainer">Trainer</option>
-            <option value="Energy">Energy</option>
-          </select>
-
-          <select
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value);
-              setPage(1);
-            }}
-            className="input-field text-sm"
-          >
-            {TYPES.map((t) => (
-              <option key={t || "all"} value={t}>
-                {t || "All Energy Types"}
-              </option>
-            ))}
+            <option value="">Sort: Default (Newest / Set #)</option>
+            <option value="price_desc">Sort: Price High → Low (Chase Hits)</option>
+            <option value="price_asc">Sort: Price Low → High</option>
+            <option value="name_asc">Sort: Name A → Z</option>
+            <option value="set_order">Sort: Collector Number (#)</option>
           </select>
         </div>
 
-        {/* Mass Select Quick Helpers + All-Cards Display Toggle */}
+        {/* Collectr-Style Quick Filter Pills (Supertypes + Chase Hits + Hide Owned) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+          {(
+            [
+              { val: "", label: "All Cards" },
+              { val: "Pokemon", label: "Pokémon" },
+              { val: "Trainer", label: "Trainers" },
+              { val: "Energy", label: "Energy" },
+            ] as const
+          ).map((pill) => (
+            <button
+              key={pill.val || "all"}
+              type="button"
+              onClick={() => {
+                setSupertype(pill.val);
+                setPage(1);
+              }}
+              className="px-3 py-1.5 rounded-full font-semibold border shrink-0 transition-colors"
+              style={
+                supertype === pill.val
+                  ? {
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                      borderColor: "var(--accent)",
+                    }
+                  : { backgroundColor: "var(--surface-2)" }
+              }
+            >
+              {pill.label}
+            </button>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => {
+              setChaseOnly((c) => !c);
+              if (!chaseOnly && !sortBy) setSortBy("price_desc");
+              setPage(1);
+            }}
+            className="px-3 py-1.5 rounded-full font-semibold border shrink-0 inline-flex items-center gap-1 transition-colors"
+            style={
+              chaseOnly
+                ? {
+                    backgroundColor: "#f59e0b",
+                    color: "#1c1917",
+                    borderColor: "#f59e0b",
+                  }
+                : { backgroundColor: "var(--surface-2)" }
+            }
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Chase Hits (£10+)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setHideOwned((h) => !h);
+              setPage(1);
+            }}
+            className="px-3 py-1.5 rounded-full font-semibold border shrink-0 transition-colors"
+            style={
+              hideOwned
+                ? {
+                    backgroundColor: "var(--success)",
+                    color: "#052e16",
+                    borderColor: "var(--success)",
+                  }
+                : { backgroundColor: "var(--surface-2)" }
+            }
+          >
+            Missing Only
+          </button>
+        </div>
+
+        {/* Tappable Energy Type Orbs Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter("");
+              setPage(1);
+            }}
+            className="px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0"
+            style={
+              typeFilter === ""
+                ? {
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent)",
+                    borderColor: "var(--accent)",
+                  }
+                : { backgroundColor: "var(--surface-2)" }
+            }
+          >
+            All Types
+          </button>
+          {TYPES.filter(Boolean).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                setTypeFilter(typeFilter === t ? "" : t);
+                setPage(1);
+              }}
+              title={`Filter by ${t} type`}
+              className="px-2 py-1 rounded-full text-[11px] font-semibold border shrink-0 inline-flex items-center gap-1 transition-all"
+              style={
+                typeFilter === t
+                  ? {
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                      borderColor: "var(--accent)",
+                    }
+                  : { backgroundColor: "var(--surface-2)" }
+              }
+            >
+              <EnergyOrb type={t} size="xs" />
+              <span>{t}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Status Summary + Display All + Mobile Grid Density Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
           <div
-            className="text-xs flex flex-wrap items-center gap-2"
+            className="text-xs flex flex-wrap items-center gap-2.5"
             style={{ color: "var(--text-muted)" }}
           >
             <span>
               {isSetSelected
-                ? `Showing all ${cards.length.toLocaleString()} cards in set`
+                ? `Showing ${cards.length.toLocaleString()} cards in set`
                 : showAllMode
                   ? `Showing ${cards.length.toLocaleString()} of ${total.toLocaleString()} cards (up to 500)`
                   : `${total.toLocaleString()} cards matched · Page ${page} of ${totalPages}`}
             </span>
-
-            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
-              <input
-                type="checkbox"
-                checked={hideOwned}
-                onChange={(e) => {
-                  setHideOwned(e.target.checked);
-                  setPage(1);
-                }}
-                className="w-3.5 h-3.5"
-              />
-              <span>Hide Owned Cards</span>
-            </label>
 
             {!isSetSelected && (
               <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
@@ -517,38 +842,61 @@ export default function CardsExplorerPage() {
                   }}
                   className="w-3.5 h-3.5"
                 />
-                <span>Display All (up to 500)</span>
+                <span>Display All</span>
               </label>
             )}
           </div>
 
-          {massMode && cards.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                onClick={selectAllShown}
-                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
-                style={{ backgroundColor: "var(--surface-2)" }}
-              >
-                Select All ({cards.length})
-              </button>
-              <button
-                onClick={selectUnownedShown}
-                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
-                style={{ backgroundColor: "var(--surface-2)" }}
-              >
-                Select Unowned
-              </button>
-              {selectedCount > 0 && (
+          <div className="flex items-center gap-1.5">
+            {massMode && cards.length > 0 && (
+              <>
                 <button
-                  onClick={clearSelection}
+                  onClick={selectAllShown}
                   className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
-                  style={{ color: "var(--danger)" }}
+                  style={{ backgroundColor: "var(--surface-2)" }}
                 >
-                  Clear ({selectedCount})
+                  Select All ({cards.length})
                 </button>
+                <button
+                  onClick={selectUnownedShown}
+                  className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  Select Unowned
+                </button>
+                {selectedCount > 0 && (
+                  <button
+                    onClick={clearSelection}
+                    className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    Clear ({selectedCount})
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCompactGrid((v) => !v)}
+              className="p-1.5 rounded-lg border text-xs inline-flex items-center gap-1"
+              style={{ backgroundColor: "var(--surface-2)" }}
+              title={
+                compactGrid
+                  ? "Switch to Large Cards (2-col mobile)"
+                  : "Switch to Compact Grid (3-col mobile)"
+              }
+            >
+              {compactGrid ? (
+                <Grid2X2 className="w-3.5 h-3.5" />
+              ) : (
+                <Grid3X3 className="w-3.5 h-3.5" />
               )}
-            </div>
-          )}
+              <span className="hidden sm:inline text-[11px] font-semibold">
+                {compactGrid ? "Large" : "Compact"}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -570,7 +918,13 @@ export default function CardsExplorerPage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div
+          className={
+            compactGrid
+              ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2"
+              : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3"
+          }
+        >
           {cards.map((card) => {
             const pickedQty = selectedQty[card.id] ?? 0;
             const isPicked = pickedQty > 0;

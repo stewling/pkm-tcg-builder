@@ -11,6 +11,7 @@ import {
   resolveSafeMediaPath,
 } from "@/lib/media-cache";
 import { computeVisualFingerprint } from "@/lib/scanner/fingerprint";
+import { fetchBulbagardenSetLogoUrl } from "@/lib/sync/catalog-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -167,6 +168,7 @@ export async function GET(
       const [setRow] = await db
         .select({
           id: cardSets.id,
+          name: cardSets.name,
           logoUrl: cardSets.logoUrl,
           symbolUrl: cardSets.symbolUrl,
         })
@@ -174,25 +176,59 @@ export async function GET(
         .where(eq(cardSets.id, setId))
         .limit(1);
 
-      const remoteUrl = isLogo ? setRow?.logoUrl : setRow?.symbolUrl;
-      if (setRow && remoteUrl) {
+      let remoteUrl = isLogo ? setRow?.logoUrl : setRow?.symbolUrl;
+      if (setRow) {
         const rel = segments.join("/");
-        let dl = await downloadAndCacheImage(remoteUrl, rel, {
-          width: isLogo ? 280 : 80,
-          quality: 85,
-        });
-        if (!dl.buffer && remoteUrl.endsWith(".webp")) {
-          dl = await downloadAndCacheImage(
-            remoteUrl.replace(/\.webp$/, ".png"),
-            rel,
-            {
-              width: isLogo ? 280 : 80,
-              quality: 85,
-            }
-          );
+        let dl: { saved: boolean; buffer: Buffer | null; fullPath: string | null } = {
+          saved: false,
+          buffer: null,
+          fullPath: null,
+        };
+
+        if (remoteUrl) {
+          dl = await downloadAndCacheImage(remoteUrl, rel, {
+            width: isLogo ? 280 : 80,
+            quality: 85,
+          });
+          if (!dl.buffer && remoteUrl.endsWith(".webp")) {
+            dl = await downloadAndCacheImage(
+              remoteUrl.replace(/\.webp$/, ".png"),
+              rel,
+              {
+                width: isLogo ? 280 : 80,
+                quality: 85,
+              }
+            );
+          }
         }
+
+        // On-demand Bulbagarden official PNG logo rescue when TCGdex/DB logo is missing or 404
+        if (!dl.buffer && isLogo && setRow.name) {
+          const bulbaUrl = await fetchBulbagardenSetLogoUrl(setRow.name).catch(
+            () => null
+          );
+          if (bulbaUrl) {
+            dl = await downloadAndCacheImage(bulbaUrl, rel, {
+              width: 280,
+              quality: 85,
+            });
+            if (dl.buffer) {
+              remoteUrl = bulbaUrl;
+              await db
+                .update(cardSets)
+                .set({
+                  logoUrl: bulbaUrl,
+                  ...(dl.saved ? { localLogoPath: rel } : {}),
+                  updatedAt: new Date(),
+                })
+                .where(eq(cardSets.id, setRow.id))
+                .catch(() => {});
+            }
+          }
+        }
+
         if (dl.buffer) {
-          if (dl.saved) {
+          if (dl.saved && remoteUrl) {
             await db
               .update(cardSets)
               .set(isLogo ? { localLogoPath: rel } : { localSymbolPath: rel })
