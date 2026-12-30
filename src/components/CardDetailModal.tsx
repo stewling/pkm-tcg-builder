@@ -4,11 +4,14 @@ import React, { useEffect, useState } from "react";
 import {
   Award,
   Camera,
+  ExternalLink,
   FolderHeart,
+  Globe,
   Heart,
   Lock,
   PackageOpen,
   Plus,
+  Receipt,
   Save,
   ShieldAlert,
   Star,
@@ -20,6 +23,10 @@ import { UkSinglesLinks } from "./UkSinglesLinks";
 import { EnergyBadge, EnergyCost } from "./EnergyBadge";
 import { HoloCard, isCardHolographic } from "./HoloCard";
 import { PriceRangeBox } from "./PriceTag";
+import {
+  CARD_LANGUAGES,
+  getGradingVerifyUrl,
+} from "@/lib/collector-utils";
 import { formatGbp } from "@/lib/pricing";
 import type { CardAbility, CardAttack, CardPricing } from "@/db/schema";
 
@@ -28,6 +35,9 @@ export interface ExplorerCard {
   setId: string;
   setName: string;
   setSeries?: string;
+  setReleaseDate?: string | null;
+  setOfficialCount?: number | null;
+  setTotalCount?: number | null;
   ptcgoCode?: string | null;
   localId: string;
   name: string;
@@ -57,6 +67,7 @@ interface ExistingOwnedEntry {
   id: string;
   variant: string;
   condition: string;
+  language?: string;
   quantity: number;
   isGraded: boolean;
   isFavorite: boolean;
@@ -65,6 +76,8 @@ interface ExistingOwnedEntry {
   customCollectionId: string | null;
   gradingCompany: string | null;
   gradeValue: string | null;
+  certNumber?: string | null;
+  slabValueGbp?: number | null;
   forTradeQty: number;
   paidUnitGbp: number | null;
   binderTag: string | null;
@@ -87,8 +100,24 @@ export function CardDetailModal({
   const [priceHistory, setPriceHistory] = useState<
     Array<{ date: string; avgGbp: number }>
   >([]);
+  const [cardMeta, setCardMeta] = useState<{
+    setName?: string;
+    setSeries?: string | null;
+    setReleaseDate?: string | null;
+    setOfficialCount?: number | null;
+    setTotalCount?: number | null;
+    ptcgoCode?: string | null;
+    localId?: string;
+    supertype?: string;
+    rarity?: string | null;
+    regulationMark?: string | null;
+    evolvesFrom?: string | null;
+    retreatCost?: number | null;
+    legalities?: { standard?: boolean; expanded?: boolean };
+  } | null>(null);
   const [variant, setVariant] = useState("normal");
   const [condition, setCondition] = useState("NM");
+  const [language, setLanguage] = useState("EN");
   const [quantityInput, setQuantityInput] = useState("1");
   const rawParsedQty = Number.parseInt(quantityInput, 10);
   const minAllowedQty = editingEntryId ? 0 : 1;
@@ -96,6 +125,12 @@ export function CardDetailModal({
     ? minAllowedQty
     : Math.max(minAllowedQty, Math.min(99, rawParsedQty));
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [showSellForm, setShowSellForm] = useState(false);
+  const [sellDisposition, setSellDisposition] = useState<"sold" | "traded">("sold");
+  const [sellQtyInput, setSellQtyInput] = useState("1");
+  const [sellProceedsInput, setSellProceedsInput] = useState("");
+  const [sellFeesInput, setSellFeesInput] = useState("");
+  const [sellNotes, setSellNotes] = useState("");
   const [paidGbpInput, setPaidGbpInput] = useState("");
   const [isPackPull, setIsPackPull] = useState(false);
   const [isGraded, setIsGraded] = useState(false);
@@ -107,6 +142,8 @@ export function CardDetailModal({
   >([]);
   const [gradingCompany, setGradingCompany] = useState("ACE");
   const [gradeValue, setGradeValue] = useState("10");
+  const [certNumber, setCertNumber] = useState("");
+  const [slabValueInput, setSlabValueInput] = useState("");
   const [forTradeInput, setForTradeInput] = useState("0");
   const parsedForTrade = Math.min(
     parsedQty,
@@ -123,9 +160,12 @@ export function CardDetailModal({
   const hydrateFromEntry = (entry: ExistingOwnedEntry) => {
     setEditingEntryId(entry.id);
     setConfirmingRemove(false);
+    setShowSellForm(false);
     setVariant(entry.variant || "normal");
-    setCondition(entry.condition || "NM");
+    setCondition(entry.isGraded ? "Graded" : entry.condition || "NM");
+    setLanguage(entry.language || "EN");
     setQuantityInput(String(entry.quantity || 1));
+    setSellQtyInput("1");
     setIsPackPull(Boolean(entry.isPackPull));
     setPaidGbpInput(
       !entry.isPackPull && entry.paidUnitGbp !== null && entry.paidUnitGbp !== undefined
@@ -138,6 +178,12 @@ export function CardDetailModal({
     setCustomCollectionId(entry.customCollectionId || "");
     setGradingCompany(entry.gradingCompany || "ACE");
     setGradeValue(entry.gradeValue || "10");
+    setCertNumber(entry.certNumber || "");
+    setSlabValueInput(
+      entry.slabValueGbp !== null && entry.slabValueGbp !== undefined
+        ? String(entry.slabValueGbp)
+        : ""
+    );
     setForTradeInput(String(entry.forTradeQty || 0));
     setBinderTag(entry.binderTag || "");
   };
@@ -145,8 +191,10 @@ export function CardDetailModal({
   const resetToNewCopyForm = () => {
     setEditingEntryId(null);
     setConfirmingRemove(false);
+    setShowSellForm(false);
     setVariant("normal");
     setCondition("NM");
+    setLanguage("EN");
     setQuantityInput("1");
     setIsPackPull(false);
     setPaidGbpInput("");
@@ -156,6 +204,8 @@ export function CardDetailModal({
     setCustomCollectionId("");
     setGradingCompany("ACE");
     setGradeValue("10");
+    setCertNumber("");
+    setSlabValueInput("");
     setForTradeInput("0");
     setBinderTag("");
     setFeedback(null);
@@ -215,6 +265,9 @@ export function CardDetailModal({
       .then((d) => {
         if (Array.isArray(d?.points)) {
           setPriceHistory(d.points);
+        }
+        if (d?.cardMeta) {
+          setCardMeta(d.cardMeta);
         }
       })
       .catch(() => {});
@@ -285,6 +338,17 @@ export function CardDetailModal({
           ? Math.round(parsedPaid * 100) / 100
           : null;
 
+      const parsedSlabVal =
+        isGraded && slabValueInput.trim()
+          ? Number.parseFloat(slabValueInput.trim())
+          : null;
+      const validSlabValueGbp =
+        parsedSlabVal !== null &&
+        Number.isFinite(parsedSlabVal) &&
+        parsedSlabVal >= 0
+          ? Math.round(parsedSlabVal * 100) / 100
+          : null;
+
       const isUpdating = Boolean(editingEntryId) && !forceAddNew;
 
       const res = await fetch("/api/collection", {
@@ -296,6 +360,7 @@ export function CardDetailModal({
                 id: editingEntryId,
                 variant,
                 condition,
+                language,
                 isGraded,
                 isFavorite,
                 excludeFromDecks,
@@ -303,6 +368,8 @@ export function CardDetailModal({
                 customCollectionId: customCollectionId || null,
                 gradingCompany: isGraded ? gradingCompany : null,
                 gradeValue: isGraded ? gradeValue : null,
+                certNumber: isGraded ? certNumber.trim() || null : null,
+                slabValueGbp: isGraded ? validSlabValueGbp : null,
                 quantity: parsedQty,
                 forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
                 paidGbp: isPackPull ? null : validPaidGbp,
@@ -312,6 +379,7 @@ export function CardDetailModal({
                 cardId: card.id,
                 variant,
                 condition,
+                language,
                 isGraded,
                 isFavorite,
                 excludeFromDecks,
@@ -319,6 +387,8 @@ export function CardDetailModal({
                 customCollectionId: customCollectionId || null,
                 gradingCompany: isGraded ? gradingCompany : null,
                 gradeValue: isGraded ? gradeValue : null,
+                certNumber: isGraded ? certNumber.trim() || null : null,
+                slabValueGbp: isGraded ? validSlabValueGbp : null,
                 quantity: parsedQty,
                 forTradeQty: effectiveDeckExcluded ? 0 : parsedForTrade,
                 paidGbp: isPackPull ? null : validPaidGbp,
@@ -398,6 +468,61 @@ export function CardDetailModal({
           resetToNewCopyForm();
         }
         setFeedback(`Removed ${card.name} from your collection.`);
+        onUpdated?.();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitSoldOrTraded = async () => {
+    if (!editingEntryId) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const qty = Math.max(
+        1,
+        Math.min(parsedQty || 1, Number.parseInt(sellQtyInput, 10) || 1)
+      );
+      const proceeds = Math.max(0, Number.parseFloat(sellProceedsInput) || 0);
+      const fees = Math.max(0, Number.parseFloat(sellFeesInput) || 0);
+
+      const res = await fetch("/api/collection/ledger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          collectionItemId: editingEntryId,
+          disposition: sellDisposition,
+          quantity: qty,
+          proceedsGbp: Math.round(proceeds * 100) / 100,
+          feesGbp: Math.round(fees * 100) / 100,
+          notes: sellNotes.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback(data.error ?? "Failed to log sale/trade");
+      } else {
+        setShowSellForm(false);
+        setSellProceedsInput("");
+        setSellFeesInput("");
+        setSellNotes("");
+        const fresh = await fetch(
+          `/api/collection?cardId=${encodeURIComponent(card.id)}`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const remaining: ExistingOwnedEntry[] = fresh?.items ?? [];
+        setExistingEntries(remaining);
+        if (remaining.length > 0) {
+          const match = remaining.find((x) => x.id === editingEntryId);
+          hydrateFromEntry(match ?? remaining[0]);
+        } else {
+          resetToNewCopyForm();
+        }
+        setFeedback(
+          `Logged ${qty}× ${card.name} as ${sellDisposition === "traded" ? "Traded" : "Sold"} (${formatGbp(proceeds)}) in your Sold/Traded Ledger!`
+        );
         onUpdated?.();
       }
     } finally {
@@ -555,9 +680,158 @@ export function CardDetailModal({
               ))}
             </div>
 
-            {/* TAB: CARD INFO (Abilities, Attacks, Rules) */}
-            {modalTab === "info" && (
+            {/* TAB: CARD INFO (Metadata, Abilities, Attacks, Rules) */}
+            {modalTab === "info" && (() => {
+              const infoSeries = cardMeta?.setSeries || card.setSeries || null;
+              const infoSetName = cardMeta?.setName || card.setName;
+              const infoSetCode = cardMeta?.ptcgoCode || card.ptcgoCode || null;
+              const infoReleaseRaw =
+                cardMeta?.setReleaseDate || card.setReleaseDate || null;
+              const infoOfficialCount =
+                cardMeta?.setOfficialCount ?? card.setOfficialCount ?? 0;
+              const infoTotalCount =
+                cardMeta?.setTotalCount ?? card.setTotalCount ?? 0;
+              const infoLocalId = cardMeta?.localId || card.localId;
+              const infoRarity = cardMeta?.rarity || card.rarity || null;
+              const infoRegMark =
+                cardMeta?.regulationMark || card.regulationMark || null;
+              const infoEvolvesFrom =
+                cardMeta?.evolvesFrom || card.evolvesFrom || null;
+              const infoRetreat =
+                cardMeta?.retreatCost ?? card.retreatCost ?? null;
+              const infoSupertype = cardMeta?.supertype || card.supertype;
+              const infoLegalities = cardMeta?.legalities;
+
+              // Format release year & UK date nicely (supports YYYY-MM-DD or YYYY/MM/DD or YYYY)
+              let releaseDisplay: string | null = null;
+              if (infoReleaseRaw) {
+                const clean = infoReleaseRaw.replace(/\//g, "-").trim();
+                const yearMatch = clean.match(/^(\d{4})/);
+                const year = yearMatch ? yearMatch[1] : null;
+                const parsedDate = new Date(clean);
+                if (year && !Number.isNaN(parsedDate.getTime()) && clean.length >= 8) {
+                  const full = parsedDate.toLocaleDateString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  });
+                  releaseDisplay = `${year} (${full})`;
+                } else if (year) {
+                  releaseDisplay = year;
+                } else {
+                  releaseDisplay = infoReleaseRaw;
+                }
+              }
+
+              const denom = infoOfficialCount > 0 ? infoOfficialCount : infoTotalCount;
+              const cardNumDisplay =
+                denom > 0 && !infoLocalId.includes("/")
+                  ? `#${infoLocalId} / ${denom}`
+                  : `#${infoLocalId}`;
+
+              const formatLabels: string[] = [];
+              if (infoLegalities?.standard) formatLabels.push("Standard");
+              if (infoLegalities?.expanded) formatLabels.push("Expanded");
+              const legalityDisplay =
+                formatLabels.length > 0
+                  ? formatLabels.join(" · ")
+                  : infoRegMark
+                    ? `Reg ${infoRegMark}`
+                    : "Unlimited";
+
+              return (
               <div className="space-y-3">
+                {/* Card Details Spec Grid */}
+                <div
+                  className="p-3 rounded-xl border space-y-2"
+                  style={{ backgroundColor: "var(--surface-2)" }}
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wide opacity-70">
+                    Card Details
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                    {infoSeries && (
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wide opacity-60">
+                          Series
+                        </div>
+                        <div className="font-semibold">{infoSeries}</div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide opacity-60">
+                        Set
+                      </div>
+                      <div className="font-semibold">
+                        {infoSetName}
+                        {infoSetCode ? (
+                          <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-black/25 font-mono">
+                            {infoSetCode}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    {releaseDisplay && (
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wide opacity-60">
+                          Released
+                        </div>
+                        <div className="font-semibold">{releaseDisplay}</div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide opacity-60">
+                        Card Number
+                      </div>
+                      <div className="font-semibold">{cardNumDisplay}</div>
+                    </div>
+                    {infoRarity && (
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wide opacity-60">
+                          Rarity
+                        </div>
+                        <div className="font-semibold">{infoRarity}</div>
+                      </div>
+                    )}
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide opacity-60">
+                        Category
+                      </div>
+                      <div className="font-semibold">
+                        {infoSupertype}
+                        {card.subtypes.length > 0
+                          ? ` · ${card.subtypes.join(", ")}`
+                          : ""}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide opacity-60">
+                        Format / Reg
+                      </div>
+                      <div className="font-semibold">
+                        {infoRegMark ? `Reg ${infoRegMark} · ` : ""}
+                        {legalityDisplay}
+                      </div>
+                    </div>
+                    {infoEvolvesFrom && (
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wide opacity-60">
+                          Evolves From
+                        </div>
+                        <div className="font-semibold">{infoEvolvesFrom}</div>
+                      </div>
+                    )}
+                    {infoRetreat !== null && (
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wide opacity-60">
+                          Retreat Cost
+                        </div>
+                        <div className="font-semibold">{infoRetreat}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {card.abilities.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
@@ -624,7 +898,8 @@ export function CardDetailModal({
                     </p>
                   )}
               </div>
-            )}
+              );
+            })()}
 
             {/* TAB: MY COPY / ADD TO COLLECTION */}
             {modalTab === "collection" && (
@@ -746,7 +1021,15 @@ export function CardDetailModal({
                   <label className="text-[11px] opacity-75">Condition</label>
                   <select
                     value={condition}
-                    onChange={(e) => setCondition(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setCondition(next);
+                      if (next === "Graded") {
+                        setIsGraded(true);
+                      } else if (isGraded) {
+                        setIsGraded(false);
+                      }
+                    }}
                     className="input-field text-xs mt-0.5"
                   >
                     <option value="NM">Near Mint (NM)</option>
@@ -754,6 +1037,7 @@ export function CardDetailModal({
                     <option value="MP">Moderately Played (MP)</option>
                     <option value="HP">Heavily Played (HP)</option>
                     <option value="DMG">Damaged (DMG)</option>
+                    <option value="Graded">Graded (Slab)</option>
                   </select>
                 </div>
                 <div>
@@ -766,6 +1050,24 @@ export function CardDetailModal({
                     className="input-field text-xs mt-0.5"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] opacity-75 flex items-center gap-1">
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Card Language</span>
+                </label>
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="input-field text-xs mt-0.5"
+                >
+                  {CARD_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-2">
@@ -863,7 +1165,15 @@ export function CardDetailModal({
                 <input
                   type="checkbox"
                   checked={isGraded}
-                  onChange={(e) => setIsGraded(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsGraded(checked);
+                    if (checked) {
+                      setCondition("Graded");
+                    } else if (condition === "Graded") {
+                      setCondition("NM");
+                    }
+                  }}
                   className="w-4 h-4 accent-current"
                 />
                 <Award className="w-4 h-4" />
@@ -892,13 +1202,64 @@ export function CardDetailModal({
                       className="input-field text-xs"
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] opacity-75">
+                        Cert # (Optional)
+                      </label>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <input
+                          type="text"
+                          value={certNumber}
+                          onChange={(e) => setCertNumber(e.target.value)}
+                          placeholder="e.g. 12345678"
+                          className="input-field text-xs flex-1 min-w-0"
+                        />
+                        {(() => {
+                          const verifyUrl = getGradingVerifyUrl(
+                            gradingCompany,
+                            certNumber
+                          );
+                          return verifyUrl ? (
+                            <a
+                              href={verifyUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`Verify ${gradingCompany} Cert #`}
+                              className="btn-secondary px-2 py-1.5 min-h-[34px] text-[11px] inline-flex items-center gap-0.5 shrink-0"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : null;
+                        })()}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] opacity-75">
+                        Slab Est. Value (£ override)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={slabValueInput}
+                        onChange={(e) => {
+                          const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                          if ((cleaned.match(/\./g) ?? []).length <= 1) {
+                            setSlabValueInput(cleaned);
+                          }
+                        }}
+                        placeholder="e.g. 180.00"
+                        className="input-field text-xs mt-0.5"
+                      />
+                    </div>
+                  </div>
                   <p
                     className="text-[11px] flex items-start gap-1.5"
                     style={{ color: "var(--warning)" }}
                   >
                     <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>
-                      Graded slabs are added to your Collector Binder only and are excluded from the playable Deck Builder pool.
+                      Graded slabs stay in your Collector Binder (excluded from playable decks). Enter Slab Est. Value (£) to reflect true graded value instead of raw price.
                     </span>
                   </p>
                 </div>
@@ -977,8 +1338,138 @@ export function CardDetailModal({
               </div>
 
               {editingEntryId && parsedQty > 0 && (
-                <div className="pt-0.5">
-                  {confirmingRemove ? (
+                <div className="pt-1 space-y-2">
+                  {showSellForm ? (
+                    <div
+                      className="p-3 rounded-xl border space-y-2.5"
+                      style={{ backgroundColor: "var(--surface)" }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold flex items-center gap-1.5">
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>Log Sold / Traded (Realised P&amp;L)</span>
+                        </span>
+                        <div className="inline-flex rounded-lg border p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setSellDisposition("sold")}
+                            className="px-2 py-0.5 rounded-md"
+                            style={
+                              sellDisposition === "sold"
+                                ? {
+                                    backgroundColor: "var(--accent)",
+                                    color: "var(--accent-fg)",
+                                  }
+                                : undefined
+                            }
+                          >
+                            Sold
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSellDisposition("traded")}
+                            className="px-2 py-0.5 rounded-md"
+                            style={
+                              sellDisposition === "traded"
+                                ? {
+                                    backgroundColor: "var(--accent)",
+                                    color: "var(--accent-fg)",
+                                  }
+                                : undefined
+                            }
+                          >
+                            Traded
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[10px] opacity-70">Qty</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={sellQtyInput}
+                            onChange={(e) =>
+                              setSellQtyInput(
+                                e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
+                              )
+                            }
+                            className="input-field text-xs text-center mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] opacity-70">
+                            {sellDisposition === "traded"
+                              ? "Trade Value £"
+                              : "Sold Total £"}
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="e.g. 25.00"
+                            value={sellProceedsInput}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                              if ((cleaned.match(/\./g) ?? []).length <= 1) {
+                                setSellProceedsInput(cleaned);
+                              }
+                            }}
+                            className="input-field text-xs mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] opacity-70">
+                            Fees/Post £
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="0.00"
+                            value={sellFeesInput}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                              if ((cleaned.match(/\./g) ?? []).length <= 1) {
+                                setSellFeesInput(cleaned);
+                              }
+                            }}
+                            className="input-field text-xs mt-0.5"
+                          />
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        placeholder="Optional note (e.g. eBay UK / Local League trade)"
+                        value={sellNotes}
+                        onChange={(e) => setSellNotes(e.target.value)}
+                        className="input-field text-xs"
+                      />
+
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={submitSoldOrTraded}
+                          disabled={saving}
+                          className="btn-primary flex-1 py-2 text-xs font-bold"
+                        >
+                          {saving
+                            ? "Logging..."
+                            : sellDisposition === "traded"
+                              ? "Confirm Trade & Update Binder"
+                              : "Confirm Sale & Update Binder"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowSellForm(false)}
+                          disabled={saving}
+                          className="btn-secondary py-2 px-3 text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : confirmingRemove ? (
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -991,11 +1482,7 @@ export function CardDetailModal({
                         }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>
-                          {saving
-                            ? "Removing..."
-                            : "Confirm Remove (Sold / Traded)"}
-                        </span>
+                        <span>{saving ? "Removing..." : "Confirm Delete Entry"}</span>
                       </button>
                       <button
                         type="button"
@@ -1007,20 +1494,43 @@ export function CardDetailModal({
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingRemove(true)}
-                      disabled={saving}
-                      className="w-full py-2 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors hover:opacity-90"
-                      style={{
-                        borderColor: "var(--danger)",
-                        color: "var(--danger)",
-                        backgroundColor: "transparent",
-                      }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove from Collection (Sold / Traded)</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingRemove(false);
+                          setSellQtyInput("1");
+                          setShowSellForm(true);
+                        }}
+                        disabled={saving}
+                        className="py-2 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90"
+                        style={{
+                          borderColor: "var(--accent)",
+                          color: "var(--accent)",
+                          backgroundColor: "transparent",
+                        }}
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>Mark Sold / Traded</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSellForm(false);
+                          setConfirmingRemove(true);
+                        }}
+                        disabled={saving}
+                        className="py-2 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90"
+                        style={{
+                          borderColor: "var(--danger)",
+                          color: "var(--danger)",
+                          backgroundColor: "transparent",
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove Card</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

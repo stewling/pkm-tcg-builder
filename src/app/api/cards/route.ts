@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
   const typeFilter = (sp.get("type") ?? "").trim();
   const regulationMark = (sp.get("regulationMark") ?? "").trim();
   const hideOwned = sp.get("hideOwned") === "true";
+  const missingReverse = sp.get("missingReverse") === "true";
   const sort = (sp.get("sort") ?? "").trim(); // "" | "price_desc" | "price_asc" | "name_asc" | "set_order"
   const minPriceGbp = Number.parseFloat(sp.get("minPriceGbp") ?? "");
   const page = Math.max(1, Number.parseInt(sp.get("page") ?? "1", 10) || 1);
@@ -58,6 +59,11 @@ export async function GET(req: NextRequest) {
   if (hideOwned && user) {
     conditions.push(
       sql`NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = ${user.id} AND ci.card_id = ${cards.id} AND ci.quantity > 0)`
+    );
+  }
+  if (missingReverse && user) {
+    conditions.push(
+      sql`(${cards.variants}->>'reverse')::boolean IS TRUE AND NOT EXISTS (SELECT 1 FROM collection_items ci WHERE ci.user_id = ${user.id} AND ci.card_id = ${cards.id} AND ci.variant = 'reverse' AND ci.quantity > 0)`
     );
   }
   if (Number.isFinite(minPriceGbp) && minPriceGbp > 0) {
@@ -121,6 +127,9 @@ export async function GET(req: NextRequest) {
       setId: cards.setId,
       setName: cardSets.name,
       setSeries: cardSets.series,
+      setReleaseDate: cardSets.releaseDate,
+      setOfficialCount: cardSets.officialCount,
+      setTotalCount: cardSets.totalCount,
       ptcgoCode: cardSets.ptcgoCode,
       localId: cards.localId,
       name: cards.name,

@@ -117,6 +117,8 @@ export const userSettings = pgTable("user_settings", {
   defaultFormat: text("default_format").notNull().default("unlimited"),
   aiProvider: text("ai_provider").notNull().default("server"),
   encryptedCustomAiKey: text("encrypted_custom_ai_key"),
+  tradeShareSlug: text("trade_share_slug").unique(),
+  tradeShareEnabled: boolean("trade_share_enabled").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -239,13 +241,16 @@ export const collectionItems = pgTable(
       { onDelete: "set null" }
     ),
     variant: text("variant").notNull().default("normal"), // normal | reverse | holo | firstEdition | promo | stamped
-    condition: text("condition").notNull().default("NM"), // NM | LP | MP | HP | DMG
+    condition: text("condition").notNull().default("NM"), // NM | LP | MP | HP | DMG | Graded
+    language: text("language").notNull().default("EN"), // EN | JP | KR | FR | DE | ES | IT | ZH
     isGraded: boolean("is_graded").notNull().default(false),
     isFavorite: boolean("is_favorite").notNull().default(false),
     excludeFromDecks: boolean("exclude_from_decks").notNull().default(false),
     isPackPull: boolean("is_pack_pull").notNull().default(false),
     gradingCompany: text("grading_company"), // ACE | PSA | CGC | BGS | Other
     gradeValue: text("grade_value"), // e.g., 10, 9.5, 9
+    certNumber: text("cert_number"), // Optional grading cert # for 1-tap lookup
+    slabValuePence: integer("slab_value_pence"), // Optional custom graded slab valuation override in UK pence
     quantity: integer("quantity").notNull().default(1),
     forTradeQty: integer("for_trade_qty").notNull().default(0),
     paidPence: integer("paid_pence"), // Optional purchase price per unit in UK pence
@@ -514,5 +519,41 @@ export const cardPriceHistory = pgTable(
   (t) => [
     uniqueIndex("card_price_hist_card_date_uidx").on(t.cardId, t.snapshotDate),
     index("card_price_hist_card_idx").on(t.cardId),
+  ]
+);
+
+export const soldLedgerItems = pgTable(
+  "sold_ledger_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    cardId: text("card_id").references(() => cards.id, {
+      onDelete: "set null",
+    }),
+    cardName: text("card_name").notNull(),
+    setName: text("set_name").notNull(),
+    localId: text("local_id").notNull(),
+    thumbUrl: text("thumb_url").default(""),
+    variant: text("variant").notNull().default("normal"),
+    condition: text("condition").notNull().default("NM"),
+    language: text("language").notNull().default("EN"),
+    isGraded: boolean("is_graded").notNull().default(false),
+    gradingCompany: text("grading_company"),
+    gradeValue: text("grade_value"),
+    disposition: text("disposition").notNull().default("sold"), // sold | traded
+    quantity: integer("quantity").notNull().default(1),
+    paidPence: integer("paid_pence"), // Total cost basis for the disposed quantity (pence)
+    proceedsPence: integer("proceeds_pence").notNull().default(0), // Total sale/trade value received (pence)
+    feesPence: integer("fees_pence").notNull().default(0), // Optional fees/postage (pence)
+    notes: text("notes").default(""),
+    disposedAt: timestamp("disposed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("sold_ledger_user_idx").on(t.userId),
+    index("sold_ledger_user_date_idx").on(t.userId, t.disposedAt),
   ]
 );

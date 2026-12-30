@@ -69,6 +69,7 @@ export default function CardsExplorerPage() {
   const [page, setPage] = useState(1);
   const [showAllMode, setShowAllMode] = useState(false);
   const [hideOwned, setHideOwned] = useState(false);
+  const [missingReverse, setMissingReverse] = useState(false);
   const [sets, setSets] = useState<SetOption[]>([]);
   const [cards, setCards] = useState<ExplorerCard[]>([]);
   const [total, setTotal] = useState(0);
@@ -83,7 +84,7 @@ export default function CardsExplorerPage() {
     "normal" | "reverse" | "holo" | "promo" | "firstEdition" | "stamped"
   >("normal");
   const [bulkCondition, setBulkCondition] = useState<
-    "NM" | "LP" | "MP" | "HP" | "DMG"
+    "NM" | "LP" | "MP" | "HP" | "DMG" | "Graded"
   >("NM");
   const [bulkQty, setBulkQty] = useState(1);
   const [bulkCustomColId, setBulkCustomColId] = useState("");
@@ -106,10 +107,12 @@ export default function CardsExplorerPage() {
     const initialQ = sp.get("q");
     const initialSet = sp.get("setId");
     const initialHideOwned = sp.get("hideOwned");
+    const initialMissingReverse = sp.get("missingReverse");
     const initialDex = Number.parseInt(sp.get("dexId") ?? "", 10);
     if (initialQ) setQuery(initialQ);
     if (initialSet) setSetId(initialSet);
     if (initialHideOwned === "true") setHideOwned(true);
+    if (initialMissingReverse === "true") setMissingReverse(true);
     if (Number.isFinite(initialDex) && initialDex >= 1 && initialDex <= 1025) {
       setDexId(initialDex);
     }
@@ -148,6 +151,7 @@ export default function CardsExplorerPage() {
       if (chaseOnly) params.set("minPriceGbp", "10");
       if (showAllMode && !setId) params.set("showAll", "true");
       if (hideOwned) params.set("hideOwned", "true");
+      if (missingReverse) params.set("missingReverse", "true");
 
       const res = await fetch(`/api/cards?${params.toString()}`);
       if (!res.ok) return;
@@ -170,6 +174,7 @@ export default function CardsExplorerPage() {
     chaseOnly,
     showAllMode,
     hideOwned,
+    missingReverse,
   ]);
 
   useEffect(() => {
@@ -296,7 +301,7 @@ export default function CardsExplorerPage() {
         cardId,
         variant: bulkVariant,
         condition: bulkCondition,
-        isGraded: false,
+        isGraded: bulkCondition === "Graded",
         excludeFromDecks: bulkExcludeDecks,
         customCollectionId: bulkCustomColId || null,
         quantity,
@@ -768,6 +773,26 @@ export default function CardsExplorerPage() {
           >
             Missing Only
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMissingReverse((r) => !r);
+              setPage(1);
+            }}
+            className="px-3 py-1.5 rounded-full font-semibold border shrink-0 transition-colors"
+            style={
+              missingReverse
+                ? {
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                    borderColor: "var(--accent)",
+                  }
+                : { backgroundColor: "var(--surface-2)" }
+            }
+          >
+            Missing Reverse Holos
+          </button>
         </div>
 
         {/* Tappable Energy Type Orbs Strip */}
@@ -1203,7 +1228,7 @@ export default function CardsExplorerPage() {
                 value={bulkCondition}
                 onChange={(e) =>
                   setBulkCondition(
-                    e.target.value as "NM" | "LP" | "MP" | "HP" | "DMG"
+                    e.target.value as "NM" | "LP" | "MP" | "HP" | "DMG" | "Graded"
                   )
                 }
                 className="rounded-lg border px-2 py-1.5 text-xs"
@@ -1215,6 +1240,7 @@ export default function CardsExplorerPage() {
                 <option value="MP">MP</option>
                 <option value="HP">HP</option>
                 <option value="DMG">DMG</option>
+                <option value="Graded">Graded</option>
               </select>
 
               <input

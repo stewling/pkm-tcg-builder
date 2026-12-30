@@ -1,16 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  cardPriceHistory,
   cards,
   cardSets,
   collectionItems,
   collectionValueSnapshots,
   customCollections,
+  soldLedgerItems,
   wishlistItems,
 } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
+import {
+  CARD_LANGUAGE_CODES,
+  summarizeSoldLedger,
+} from "@/lib/collector-utils";
 import {
   getCardHighResRelativePath,
   toCardThumbUrl,
@@ -29,7 +35,8 @@ const addCollectionSchema = z.object({
   variant: z
     .enum(["normal", "reverse", "holo", "promo", "firstEdition", "stamped"])
     .default("normal"),
-  condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).default("NM"),
+  condition: z.enum(["NM", "LP", "MP", "HP", "DMG", "Graded"]).default("NM"),
+  language: z.enum(CARD_LANGUAGE_CODES).default("EN"),
   isGraded: z.boolean().default(false),
   isFavorite: z.boolean().default(false),
   excludeFromDecks: z.boolean().default(false),
@@ -37,6 +44,8 @@ const addCollectionSchema = z.object({
   customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
+  certNumber: z.string().trim().max(40).nullable().optional(),
+  slabValueGbp: z.number().min(0).max(500_000).nullable().optional(),
   quantity: z.number().int().min(1).max(999).default(1),
   forTradeQty: z.number().int().min(0).max(999).default(0),
   paidGbp: z.number().min(0).max(100_000).nullable().optional(),
@@ -50,7 +59,8 @@ const patchCollectionSchema = z.object({
   variant: z
     .enum(["normal", "reverse", "holo", "promo", "firstEdition", "stamped"])
     .optional(),
-  condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).optional(),
+  condition: z.enum(["NM", "LP", "MP", "HP", "DMG", "Graded"]).optional(),
+  language: z.enum(CARD_LANGUAGE_CODES).optional(),
   isGraded: z.boolean().optional(),
   isFavorite: z.boolean().optional(),
   excludeFromDecks: z.boolean().optional(),
@@ -58,6 +68,8 @@ const patchCollectionSchema = z.object({
   customCollectionId: z.string().uuid().nullable().optional(),
   gradingCompany: z.string().trim().max(30).nullable().optional(),
   gradeValue: z.string().trim().max(20).nullable().optional(),
+  certNumber: z.string().trim().max(40).nullable().optional(),
+  slabValueGbp: z.number().min(0).max(500_000).nullable().optional(),
   forTradeQty: z.number().int().min(0).max(999).optional(),
   paidGbp: z.number().min(0).max(100_000).nullable().optional(),
   binderTag: z.string().trim().max(60).optional(),
@@ -109,12 +121,15 @@ export async function GET(req: NextRequest) {
       customCollectionExcludesDecks: customCollections.excludeFromDecks,
       variant: collectionItems.variant,
       condition: collectionItems.condition,
+      language: collectionItems.language,
       isGraded: collectionItems.isGraded,
       isFavorite: collectionItems.isFavorite,
       excludeFromDecks: collectionItems.excludeFromDecks,
       isPackPull: collectionItems.isPackPull,
       gradingCompany: collectionItems.gradingCompany,
       gradeValue: collectionItems.gradeValue,
+      certNumber: collectionItems.certNumber,
+      slabValuePence: collectionItems.slabValuePence,
       quantity: collectionItems.quantity,
       forTradeQty: collectionItems.forTradeQty,
       paidPence: collectionItems.paidPence,
@@ -182,7 +197,15 @@ export async function GET(req: NextRequest) {
     if (r.isFavorite) favoritesCount += 1;
     uniqueCardIds.add(r.cardId);
 
-    const unitPrice = resolveCardPriceRange(r.pricing, r.variant);
+    const rawUnitPrice = resolveCardPriceRange(r.pricing, r.variant);
+    const slabValueGbp =
+      r.isGraded && r.slabValuePence !== null && r.slabValuePence !== undefined
+        ? round2(r.slabValuePence / 100)
+        : null;
+    const unitPrice =
+      slabValueGbp !== null
+        ? { lowGbp: slabValueGbp, avgGbp: slabValueGbp, highGbp: slabValueGbp }
+        : rawUnitPrice;
     const totalAvgGbp =
       unitPrice?.avgGbp !== null && unitPrice?.avgGbp !== undefined
         ? round2(unitPrice.avgGbp * r.quantity)
@@ -209,6 +232,8 @@ export async function GET(req: NextRequest) {
 
     return {
       ...r,
+      language: r.language || "EN",
+      slabValueGbp,
       isDeckExcluded,
       pricing: r.pricing ?? null,
       unitPrice,
@@ -232,13 +257,31 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  const valuation = aggregateValuation(
-    rows.map((r) => ({
-      pricing: r.pricing,
-      quantity: r.quantity,
-      variant: r.variant,
-    }))
+  // Compute total valuation using custom slab values when provided
+  const rawValuation = aggregateValuation(
+    rows
+      .filter((r) => !(r.isGraded && r.slabValuePence !== null && r.slabValuePence !== undefined))
+      .map((r) => ({
+        pricing: r.pricing,
+        quantity: r.quantity,
+        variant: r.variant,
+      }))
   );
+  let customSlabTotalGbp = 0;
+  let customSlabCards = 0;
+  for (const m of mapped) {
+    if (m.slabValueGbp !== null) {
+      customSlabTotalGbp += m.slabValueGbp * m.quantity;
+      customSlabCards += m.quantity;
+    }
+  }
+  const valuation = {
+    lowGbp: round2(rawValuation.lowGbp + customSlabTotalGbp),
+    avgGbp: round2(rawValuation.avgGbp + customSlabTotalGbp),
+    highGbp: round2(rawValuation.highGbp + customSlabTotalGbp),
+    pricedCopies: rawValuation.pricedCopies + customSlabCards,
+    totalCopies: rawValuation.totalCopies + customSlabCards,
+  };
 
   const totalPaidGbp = round2(totalPaidPence / 100);
   const trackedMarketGbp = round2(trackedMarketPence / 100);
@@ -327,6 +370,150 @@ export async function GET(req: NextRequest) {
       thumbUrl: m.thumbUrl,
     }));
 
+  // Set Value Breakdown (top 8 sets by owned GBP value)
+  const setMap = new Map<
+    string,
+    { setId: string; setName: string; totalGbp: number; cardCount: number }
+  >();
+  for (const m of mapped) {
+    const val = m.totalAvgGbp ?? 0;
+    const curr = setMap.get(m.setId) ?? {
+      setId: m.setId,
+      setName: m.setName,
+      totalGbp: 0,
+      cardCount: 0,
+    };
+    curr.totalGbp = round2(curr.totalGbp + val);
+    curr.cardCount += m.quantity;
+    setMap.set(m.setId, curr);
+  }
+  const totalValForShare = Math.max(0.01, valuation.avgGbp ?? 0);
+  const setValueBreakdown = Array.from(setMap.values())
+    .filter((s) => s.totalGbp > 0)
+    .sort((a, b) => b.totalGbp - a.totalGbp)
+    .slice(0, 8)
+    .map((s) => ({
+      ...s,
+      pctShare: Math.min(
+        100,
+        Math.round((s.totalGbp / totalValForShare) * 1000) / 10
+      ),
+    }));
+
+  // 30-Day Biggest Movers (gainers & losers among owned cards with >=2 price snapshots)
+  let biggestMovers: {
+    gainers: Array<{
+      cardId: string;
+      cardName: string;
+      setName: string;
+      localId: string;
+      thumbUrl: string;
+      oldGbp: number;
+      newGbp: number;
+      deltaGbp: number;
+      deltaPct: number;
+    }>;
+    losers: Array<{
+      cardId: string;
+      cardName: string;
+      setName: string;
+      localId: string;
+      thumbUrl: string;
+      oldGbp: number;
+      newGbp: number;
+      deltaGbp: number;
+      deltaPct: number;
+    }>;
+  } = { gainers: [], losers: [] };
+
+  if (isUnfiltered && uniqueCardIds.size > 0) {
+    const ownedIdsArr = Array.from(uniqueCardIds).slice(0, 400);
+    const cutoff = new Date(Date.now() - 35 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const histRows = await db
+      .select({
+        cardId: cardPriceHistory.cardId,
+        date: cardPriceHistory.snapshotDate,
+        avgPence: cardPriceHistory.avgPence,
+      })
+      .from(cardPriceHistory)
+      .where(
+        and(
+          inArray(cardPriceHistory.cardId, ownedIdsArr),
+          gte(cardPriceHistory.snapshotDate, cutoff)
+        )
+      )
+      .orderBy(asc(cardPriceHistory.snapshotDate))
+      .catch(() => []);
+
+    const firstLast = new Map<
+      string,
+      { firstPence: number; lastPence: number; count: number }
+    >();
+    for (const h of histRows) {
+      const entry = firstLast.get(h.cardId);
+      if (!entry) {
+        firstLast.set(h.cardId, {
+          firstPence: h.avgPence,
+          lastPence: h.avgPence,
+          count: 1,
+        });
+      } else {
+        entry.lastPence = h.avgPence;
+        entry.count += 1;
+      }
+    }
+
+    const metaByCard = new Map(mapped.map((m) => [m.cardId, m]));
+    const moverList = [];
+    for (const [cid, stats] of firstLast.entries()) {
+      if (stats.count < 2 || stats.firstPence <= 0) continue;
+      const diffPence = stats.lastPence - stats.firstPence;
+      if (diffPence === 0) continue;
+      const info = metaByCard.get(cid);
+      if (!info) continue;
+      moverList.push({
+        cardId: cid,
+        cardName: info.cardName,
+        setName: info.setName,
+        localId: info.localId,
+        thumbUrl: info.thumbUrl,
+        oldGbp: round2(stats.firstPence / 100),
+        newGbp: round2(stats.lastPence / 100),
+        deltaGbp: round2(diffPence / 100),
+        deltaPct: Math.round((diffPence / stats.firstPence) * 1000) / 10,
+      });
+    }
+
+    biggestMovers = {
+      gainers: moverList
+        .filter((m) => m.deltaGbp > 0)
+        .sort((a, b) => b.deltaGbp - a.deltaGbp)
+        .slice(0, 5),
+      losers: moverList
+        .filter((m) => m.deltaGbp < 0)
+        .sort((a, b) => a.deltaGbp - b.deltaGbp)
+        .slice(0, 5),
+    };
+  }
+
+  // Realised P&L summary from Sold / Traded Ledger
+  const ledgerRows = isUnfiltered
+    ? await db
+        .select({
+          disposition: soldLedgerItems.disposition,
+          quantity: soldLedgerItems.quantity,
+          paidPence: soldLedgerItems.paidPence,
+          proceedsPence: soldLedgerItems.proceedsPence,
+          feesPence: soldLedgerItems.feesPence,
+        })
+        .from(soldLedgerItems)
+        .where(eq(soldLedgerItems.userId, user.id))
+        .catch(() => [])
+    : [];
+  const realisedSummary = summarizeSoldLedger(ledgerRows);
+
   return NextResponse.json({
     items: mapped,
     summary: {
@@ -347,6 +534,9 @@ export async function GET(req: NextRequest) {
       },
       valueHistory,
       topValuableCards,
+      setValueBreakdown,
+      biggestMovers,
+      realisedSummary,
     },
   });
 }
@@ -406,7 +596,7 @@ export async function POST(req: NextRequest) {
       ? Math.round(data.paidGbp * 100)
       : null;
 
-  if (!data.isGraded && !validCustomColId && paidPenceVal === null) {
+  if (!data.isGraded && data.condition !== "Graded" && !validCustomColId && paidPenceVal === null) {
     const [existing] = await db
       .select()
       .from(collectionItems)
@@ -416,6 +606,7 @@ export async function POST(req: NextRequest) {
           eq(collectionItems.cardId, data.cardId),
           eq(collectionItems.variant, data.variant),
           eq(collectionItems.condition, data.condition),
+          eq(collectionItems.language, data.language),
           eq(collectionItems.isGraded, false),
           eq(collectionItems.excludeFromDecks, data.excludeFromDecks),
           eq(collectionItems.isPackPull, data.isPackPull),
@@ -458,6 +649,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const effectiveGraded = data.isGraded || data.condition === "Graded";
+  const effectiveCondition = effectiveGraded ? "Graded" : data.condition;
+  const slabValuePenceVal =
+    effectiveGraded && data.slabValueGbp !== undefined && data.slabValueGbp !== null
+      ? Math.round(data.slabValueGbp * 100)
+      : null;
+
   const [inserted] = await db
     .insert(collectionItems)
     .values({
@@ -465,16 +663,19 @@ export async function POST(req: NextRequest) {
       cardId: data.cardId,
       customCollectionId: validCustomColId,
       variant: data.variant,
-      condition: data.condition,
-      isGraded: data.isGraded,
+      condition: effectiveCondition,
+      language: data.language,
+      isGraded: effectiveGraded,
       isFavorite: data.isFavorite,
       excludeFromDecks: data.excludeFromDecks,
       isPackPull: data.isPackPull,
-      gradingCompany: data.isGraded ? (data.gradingCompany || "ACE") : null,
-      gradeValue: data.isGraded ? (data.gradeValue || "10") : null,
+      gradingCompany: effectiveGraded ? (data.gradingCompany || "ACE") : null,
+      gradeValue: effectiveGraded ? (data.gradeValue || "10") : null,
+      certNumber: effectiveGraded ? (data.certNumber?.trim() || null) : null,
+      slabValuePence: slabValuePenceVal,
       quantity: data.quantity,
       forTradeQty:
-        data.isGraded || data.excludeFromDecks
+        effectiveGraded || data.excludeFromDecks
           ? 0
           : Math.min(data.quantity, data.forTradeQty),
       paidPence: paidPenceVal,
@@ -530,10 +731,23 @@ export async function PATCH(req: NextRequest) {
   const updates: Record<string, unknown> = { updatedAt: new Date() };
   if (data.quantity !== undefined) updates.quantity = data.quantity;
   if (data.variant !== undefined) updates.variant = data.variant;
-  if (data.condition !== undefined) updates.condition = data.condition;
+  if (data.language !== undefined) updates.language = data.language;
+  if (data.condition !== undefined) {
+    updates.condition = data.condition;
+    if (data.condition === "Graded") {
+      updates.isGraded = true;
+      updates.forTradeQty = 0;
+    }
+  }
   if (data.isGraded !== undefined) {
     updates.isGraded = data.isGraded;
-    if (data.isGraded) updates.forTradeQty = 0;
+    if (data.isGraded) {
+      updates.condition = "Graded";
+      updates.forTradeQty = 0;
+    } else {
+      updates.certNumber = null;
+      updates.slabValuePence = null;
+    }
   }
   if (data.isFavorite !== undefined) updates.isFavorite = data.isFavorite;
   if (data.excludeFromDecks !== undefined) {
@@ -569,6 +783,11 @@ export async function PATCH(req: NextRequest) {
   }
   if (data.gradingCompany !== undefined) updates.gradingCompany = data.gradingCompany;
   if (data.gradeValue !== undefined) updates.gradeValue = data.gradeValue;
+  if (data.certNumber !== undefined) updates.certNumber = data.certNumber?.trim() || null;
+  if (data.slabValueGbp !== undefined) {
+    updates.slabValuePence =
+      data.slabValueGbp === null ? null : Math.round(data.slabValueGbp * 100);
+  }
   if (data.forTradeQty !== undefined) updates.forTradeQty = data.forTradeQty;
   if (data.paidGbp !== undefined && !data.isPackPull) {
     updates.paidPence =

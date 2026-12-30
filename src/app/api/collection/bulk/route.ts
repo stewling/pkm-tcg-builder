@@ -4,13 +4,15 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cards, collectionItems, customCollections } from "@/db/schema";
 import { requireUser, verifyCsrfOrigin } from "@/lib/auth";
+import { CARD_LANGUAGE_CODES } from "@/lib/collector-utils";
 
 const bulkItemSchema = z.object({
   cardId: z.string().min(1).max(120),
   variant: z
     .enum(["normal", "reverse", "holo", "promo", "firstEdition", "stamped"])
     .default("normal"),
-  condition: z.enum(["NM", "LP", "MP", "HP", "DMG"]).default("NM"),
+  condition: z.enum(["NM", "LP", "MP", "HP", "DMG", "Graded"]).default("NM"),
+  language: z.enum(CARD_LANGUAGE_CODES).default("EN"),
   isGraded: z.boolean().default(false),
   isFavorite: z.boolean().default(false),
   excludeFromDecks: z.boolean().default(false),
@@ -80,7 +82,10 @@ export async function POST(req: NextRequest) {
         ? item.customCollectionId
         : null;
 
-    if (!item.isGraded && !colId) {
+    const effectiveGraded = item.isGraded || item.condition === "Graded";
+    const effectiveCondition = effectiveGraded ? "Graded" : item.condition;
+
+    if (!effectiveGraded && !colId) {
       const [existing] = await db
         .select()
         .from(collectionItems)
@@ -89,7 +94,8 @@ export async function POST(req: NextRequest) {
             eq(collectionItems.userId, user.id),
             eq(collectionItems.cardId, item.cardId),
             eq(collectionItems.variant, item.variant),
-            eq(collectionItems.condition, item.condition),
+            eq(collectionItems.condition, effectiveCondition),
+            eq(collectionItems.language, item.language),
             eq(collectionItems.isGraded, false),
             eq(collectionItems.excludeFromDecks, item.excludeFromDecks)
           )
@@ -120,12 +126,13 @@ export async function POST(req: NextRequest) {
       cardId: item.cardId,
       customCollectionId: colId,
       variant: item.variant,
-      condition: item.condition,
-      isGraded: item.isGraded,
+      condition: effectiveCondition,
+      language: item.language,
+      isGraded: effectiveGraded,
       isFavorite: item.isFavorite,
       excludeFromDecks: item.excludeFromDecks,
-      gradingCompany: item.isGraded ? item.gradingCompany ?? "ACE" : null,
-      gradeValue: item.isGraded ? item.gradeValue ?? "10" : null,
+      gradingCompany: effectiveGraded ? item.gradingCompany ?? "ACE" : null,
+      gradeValue: effectiveGraded ? item.gradeValue ?? "10" : null,
       quantity: item.quantity,
       binderTag: item.binderTag,
       updatedAt: new Date(),

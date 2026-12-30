@@ -21,6 +21,9 @@ interface SetTrackerRow {
   symbolSrc: string;
   standardTotal: number;
   masterTotal: number;
+  reverseTotal?: number;
+  reverseOwned?: number;
+  missingReverseCount?: number;
   standardOwned: number;
   masterOwned: number;
   totalQty: number;
@@ -427,10 +430,18 @@ export default function SetTrackerPage() {
                       className="px-2.5 py-1.5 rounded-lg"
                       style={{ backgroundColor: "var(--surface-2)" }}
                     >
-                      <div className="opacity-65">Progress</div>
+                      <div className="opacity-65">Standard / Master</div>
                       <div className="font-bold">
-                        {owned} / {total}{" "}
-                        {mode === "master" ? "var" : "cards"}
+                        {s.standardOwned}/{s.standardTotal} ·{" "}
+                        <span style={{ color: "var(--accent)" }}>
+                          {s.masterTotal > 0
+                            ? Math.min(
+                                100,
+                                Math.round((s.masterOwned / s.masterTotal) * 100)
+                              )
+                            : 0}
+                          %
+                        </span>
                       </div>
                     </div>
                     <div
@@ -458,6 +469,32 @@ export default function SetTrackerPage() {
                       </div>
                     </div>
                   </div>
+                  {(s.reverseTotal ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg" style={{ backgroundColor: "var(--surface-2)" }}>
+                      <span className="opacity-75">
+                        Reverse Holos:{" "}
+                        <strong>
+                          {s.reverseOwned ?? 0} / {s.reverseTotal}
+                        </strong>
+                      </span>
+                      {(s.missingReverseCount ?? 0) > 0 ? (
+                        <Link
+                          href={`/cards?setId=${encodeURIComponent(s.id)}&missingReverse=true`}
+                          className="font-bold underline"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          Hunt {s.missingReverseCount} Missing →
+                        </Link>
+                      ) : (
+                        <span
+                          className="font-bold"
+                          style={{ color: "var(--success)" }}
+                        >
+                          All Reverse Owned!
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex gap-2 pt-1">

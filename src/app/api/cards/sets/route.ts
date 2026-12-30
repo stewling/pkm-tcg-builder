@@ -25,6 +25,7 @@ export async function GET() {
     .select({
       setId: cards.setId,
       cardCount: sql<number>`count(*)::int`,
+      reverseTotal: sql<number>`count(*) filter (where (${cards.variants}->>'reverse')::boolean IS TRUE)::int`,
       pricedCardCount: sql<number>`count(*) filter (where ${cards.priceAvgPence} IS NOT NULL)::int`,
       setValuePence: sql<number>`coalesce(sum(${cards.priceAvgPence}), 0)::int`,
       masterSlots: sql<number>`coalesce(sum(
@@ -47,6 +48,7 @@ export async function GET() {
     {
       standardOwned: number;
       masterOwned: number;
+      reverseOwned: number;
       totalQty: number;
       ownedUniqueValuePence: number;
     }
@@ -58,6 +60,7 @@ export async function GET() {
         setId: cards.setId,
         standardOwned: sql<number>`count(DISTINCT ${collectionItems.cardId})::int`,
         masterOwned: sql<number>`count(DISTINCT (${collectionItems.cardId} || ':' || ${collectionItems.variant}))::int`,
+        reverseOwned: sql<number>`count(DISTINCT CASE WHEN ${collectionItems.variant} = 'reverse' AND (${cards.variants}->>'reverse')::boolean IS TRUE THEN ${collectionItems.cardId} END)::int`,
         totalQty: sql<number>`coalesce(sum(${collectionItems.quantity}), 0)::int`,
       })
       .from(collectionItems)
@@ -87,6 +90,7 @@ export async function GET() {
       ownedProgress.set(row.setId, {
         standardOwned: row.standardOwned,
         masterOwned: row.masterOwned,
+        reverseOwned: row.reverseOwned,
         totalQty: row.totalQty,
         ownedUniqueValuePence: ownedPenceMap.get(row.setId) ?? 0,
       });
@@ -102,6 +106,9 @@ export async function GET() {
       const progress = ownedProgress.get(s.id);
       const standardTotal = totals?.cardCount || s.totalCount || s.officialCount;
       const masterTotal = totals?.masterSlots || standardTotal;
+      const reverseTotal = totals?.reverseTotal ?? 0;
+      const reverseOwned = progress?.reverseOwned ?? 0;
+      const missingReverseCount = Math.max(0, reverseTotal - reverseOwned);
       const setValuePence = totals?.setValuePence ?? 0;
       const ownedUniquePence = progress?.ownedUniqueValuePence ?? 0;
       const missingCostPence = Math.max(0, setValuePence - ownedUniquePence);
@@ -120,6 +127,9 @@ export async function GET() {
         }),
         standardTotal,
         masterTotal,
+        reverseTotal,
+        reverseOwned,
+        missingReverseCount,
         standardOwned: progress?.standardOwned ?? 0,
         masterOwned: progress?.masterOwned ?? 0,
         totalQty: progress?.totalQty ?? 0,

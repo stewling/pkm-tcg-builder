@@ -40,9 +40,14 @@ CREATE TABLE IF NOT EXISTS user_settings (
   default_format TEXT NOT NULL DEFAULT 'unlimited',
   ai_provider TEXT NOT NULL DEFAULT 'server',
   encrypted_custom_ai_key TEXT,
+  trade_share_slug TEXT UNIQUE,
+  trade_share_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS ai_provider TEXT NOT NULL DEFAULT 'server';
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS trade_share_slug TEXT;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS trade_share_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS user_settings_trade_share_slug_uidx ON user_settings(trade_share_slug) WHERE trade_share_slug IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS card_sets (
   id TEXT PRIMARY KEY,
@@ -122,12 +127,15 @@ CREATE TABLE IF NOT EXISTS collection_items (
   custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL,
   variant TEXT NOT NULL DEFAULT 'normal',
   condition TEXT NOT NULL DEFAULT 'NM',
+  language TEXT NOT NULL DEFAULT 'EN',
   is_graded BOOLEAN NOT NULL DEFAULT FALSE,
   is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
   exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE,
   is_pack_pull BOOLEAN NOT NULL DEFAULT FALSE,
   grading_company TEXT,
   grade_value TEXT,
+  cert_number TEXT,
+  slab_value_pence INTEGER,
   quantity INTEGER NOT NULL DEFAULT 1,
   for_trade_qty INTEGER NOT NULL DEFAULT 0,
   paid_pence INTEGER,
@@ -136,9 +144,12 @@ CREATE TABLE IF NOT EXISTS collection_items (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS custom_collection_id UUID REFERENCES custom_collections(id) ON DELETE SET NULL;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'EN';
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS exclude_from_decks BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS is_pack_pull BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS cert_number TEXT;
+ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS slab_value_pence INTEGER;
 ALTER TABLE collection_items ADD COLUMN IF NOT EXISTS paid_pence INTEGER;
 CREATE INDEX IF NOT EXISTS collection_user_id_idx ON collection_items(user_id);
 CREATE INDEX IF NOT EXISTS collection_user_card_idx ON collection_items(user_id, card_id);
@@ -299,6 +310,31 @@ CREATE TABLE IF NOT EXISTS card_price_history (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS card_price_hist_card_date_uidx ON card_price_history(card_id, snapshot_date);
 CREATE INDEX IF NOT EXISTS card_price_hist_card_idx ON card_price_history(card_id);
+
+CREATE TABLE IF NOT EXISTS sold_ledger_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+  card_name TEXT NOT NULL,
+  set_name TEXT NOT NULL,
+  local_id TEXT NOT NULL,
+  thumb_url TEXT DEFAULT '',
+  variant TEXT NOT NULL DEFAULT 'normal',
+  condition TEXT NOT NULL DEFAULT 'NM',
+  language TEXT NOT NULL DEFAULT 'EN',
+  is_graded BOOLEAN NOT NULL DEFAULT FALSE,
+  grading_company TEXT,
+  grade_value TEXT,
+  disposition TEXT NOT NULL DEFAULT 'sold',
+  quantity INTEGER NOT NULL DEFAULT 1,
+  paid_pence INTEGER,
+  proceeds_pence INTEGER NOT NULL DEFAULT 0,
+  fees_pence INTEGER NOT NULL DEFAULT 0,
+  notes TEXT DEFAULT '',
+  disposed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS sold_ledger_user_idx ON sold_ledger_items(user_id);
+CREATE INDEX IF NOT EXISTS sold_ledger_user_date_idx ON sold_ledger_items(user_id, disposed_at);
 `;
 
 export async function runMigrations(): Promise<void> {

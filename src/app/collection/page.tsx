@@ -6,6 +6,7 @@ import {
   Award,
   Camera,
   FolderHeart,
+  Ghost,
   Grid3X3,
   LayoutList,
   Lock,
@@ -13,6 +14,7 @@ import {
   Package,
   PackageOpen,
   Plus,
+  Receipt,
   Search,
   Star,
   Trash2,
@@ -31,6 +33,14 @@ import {
   type SealedItemRow,
   type SealedSummary,
 } from "@/components/SealedPortfolioTab";
+import { SoldLedgerTab } from "@/components/SoldLedgerTab";
+import {
+  PortfolioInsightsPanel,
+  type PriceMoverItem,
+  type SetBreakdownItem,
+} from "@/components/PortfolioInsightsPanel";
+import { GhostSetBinderView } from "@/components/GhostSetBinderView";
+import type { RealisedLedgerSummary } from "@/lib/collector-utils";
 import { formatGbp, type ValuationSummary } from "@/lib/pricing";
 import type {
   CardAbility,
@@ -67,6 +77,7 @@ interface CollectionItemRow {
   updatedAt?: string;
   variant: string;
   condition: string;
+  language?: string;
   isGraded: boolean;
   isFavorite: boolean;
   excludeFromDecks: boolean;
@@ -74,6 +85,8 @@ interface CollectionItemRow {
   isDeckExcluded: boolean;
   gradingCompany: string | null;
   gradeValue: string | null;
+  certNumber?: string | null;
+  slabValueGbp?: number | null;
   quantity: number;
   forTradeQty: number;
   binderTag: string;
@@ -138,8 +151,10 @@ interface SetProgressRow {
 
 export default function CollectionPage() {
   const [tab, setTab] = useState<
-    "cards" | "favorites" | "custom" | "sealed" | "sets"
+    "cards" | "favorites" | "custom" | "sealed" | "ledger" | "sets"
   >("cards");
+  const [binderSetFilter, setBinderSetFilter] = useState<string>("");
+  const [showGhostSlots, setShowGhostSlots] = useState(false);
   const [chartRange, setChartRange] = useState<"1W" | "1M" | "3M" | "ALL">("ALL");
   const [sealedItems, setSealedItems] = useState<SealedItemRow[]>([]);
   const [sealedSummary, setSealedSummary] = useState<SealedSummary>({
@@ -169,6 +184,9 @@ export default function CollectionPage() {
     };
     valueHistory?: ValueSnapshotPoint[];
     topValuableCards?: TopValuableItem[];
+    setValueBreakdown?: SetBreakdownItem[];
+    biggestMovers?: { gainers: PriceMoverItem[]; losers: PriceMoverItem[] };
+    realisedSummary?: RealisedLedgerSummary;
   }>({
     totalCards: 0,
     playableCards: 0,
@@ -337,6 +355,7 @@ export default function CollectionPage() {
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
       if (tab === "favorites" && !it.isFavorite) return false;
+      if (binderSetFilter && it.setId !== binderSetFilter) return false;
       if (activeCustomColId && it.customCollectionId !== activeCustomColId) {
         return false;
       }
@@ -354,7 +373,7 @@ export default function CollectionPage() {
       }
       return true;
     });
-  }, [items, tab, activeCustomColId, playFilter]);
+  }, [items, tab, activeCustomColId, playFilter, binderSetFilter]);
 
   const sortedItems = useMemo(() => {
     const numVal = (localId: string) => {
@@ -444,6 +463,7 @@ export default function CollectionPage() {
       setId: item.setId,
       setName: item.setName,
       setSeries: item.setSeries,
+      setReleaseDate: item.setReleaseDate ?? null,
       ptcgoCode: item.ptcgoCode ?? null,
       localId: item.localId,
       name: item.cardName,
@@ -581,6 +601,14 @@ export default function CollectionPage() {
           >
             {item.condition}
           </span>
+          {item.language && item.language !== "EN" && (
+            <span
+              className="px-2 py-0.5 rounded-full font-bold"
+              style={{ backgroundColor: "var(--surface-2)" }}
+            >
+              {item.language}
+            </span>
+          )}
           {item.customCollectionName && (
             <span
               className="px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1"
@@ -810,7 +838,7 @@ export default function CollectionPage() {
                           openInspectModal(item);
                         }
                       }}
-                      className="cursor-pointer focus:outline-none"
+                      className="relative cursor-pointer focus:outline-none"
                     >
                       {item.isGraded ? (
                         <SlabFrame
@@ -869,29 +897,29 @@ export default function CollectionPage() {
                           ) : null}
                         </HoloCard>
                       )}
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        patchItem({ id: item.id, isFavorite: !item.isFavorite });
-                      }}
-                      aria-label={
-                        item.isFavorite
-                          ? "Remove from Favourites"
-                          : "Add to Favourites"
-                      }
-                      className="absolute top-2.5 left-2.5 z-10 p-1 rounded-full bg-black/65 backdrop-blur-sm transition-transform hover:scale-110"
-                      style={{
-                        color: item.isFavorite ? "#facc15" : "#e2e8f0",
-                      }}
-                    >
-                      <Star
-                        className="w-3.5 h-3.5"
-                        fill={item.isFavorite ? "currentColor" : "none"}
-                      />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          patchItem({ id: item.id, isFavorite: !item.isFavorite });
+                        }}
+                        aria-label={
+                          item.isFavorite
+                            ? "Remove from Favourites"
+                            : "Add to Favourites"
+                        }
+                        className="absolute bottom-1.5 right-1.5 z-10 p-1 rounded-full bg-black/70 backdrop-blur-sm shadow-md transition-transform hover:scale-110"
+                        style={{
+                          color: item.isFavorite ? "#facc15" : "#e2e8f0",
+                        }}
+                      >
+                        <Star
+                          className="w-3.5 h-3.5"
+                          fill={item.isFavorite ? "currentColor" : "none"}
+                        />
+                      </button>
+                    </div>
 
                     <div className="px-0.5 flex items-center justify-between gap-1">
                       <div className="min-w-0">
@@ -1056,6 +1084,25 @@ export default function CollectionPage() {
                     >
                       · {summary.paidSummary?.packPullCount} Pack Pulls
                     </span>
+                  )}
+                  {(summary.realisedSummary?.totalEntries ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTab("ledger")}
+                      className="font-semibold underline"
+                      style={{
+                        color:
+                          (summary.realisedSummary?.realisedProfitGbp ?? 0) >= 0
+                            ? "var(--success)"
+                            : "var(--danger)",
+                      }}
+                    >
+                      · Realised:{" "}
+                      {summary.realisedSummary?.realisedProfitGbp !== null &&
+                      summary.realisedSummary?.realisedProfitGbp !== undefined
+                        ? `${summary.realisedSummary.realisedProfitGbp >= 0 ? "+" : ""}${formatGbp(summary.realisedSummary.realisedProfitGbp)}`
+                        : formatGbp(summary.realisedSummary?.totalNetProceedsGbp ?? 0)}
+                    </button>
                   )}
                 </div>
               </div>
@@ -1347,6 +1394,17 @@ export default function CollectionPage() {
         );
       })()}
 
+      {/* Portfolio Insights: Set Value Breakdown, 30-Day Movers & Public Trade Link */}
+      <PortfolioInsightsPanel
+        setBreakdown={summary.setValueBreakdown ?? []}
+        movers={summary.biggestMovers ?? { gainers: [], losers: [] }}
+        onSelectSet={(sid) => {
+          setTab("cards");
+          setBinderSetFilter(sid);
+          setViewMode("binder");
+        }}
+      />
+
       {/* Mode Switcher + Backup Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
@@ -1407,6 +1465,20 @@ export default function CollectionPage() {
             <span>Sealed ({sealedSummary.totalQty})</span>
           </button>
           <button
+            onClick={() => setTab("ledger")}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+            style={{
+              backgroundColor:
+                tab === "ledger" ? "var(--accent)" : "transparent",
+              color: tab === "ledger" ? "var(--accent-fg)" : "var(--text)",
+            }}
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            <span>
+              Sold / Traded ({summary.realisedSummary?.totalEntries ?? 0})
+            </span>
+          </button>
+          <button
             onClick={() => setTab("sets")}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold"
             style={{
@@ -1427,6 +1499,11 @@ export default function CollectionPage() {
           sets={sets.map((s) => ({ id: s.id, name: s.name }))}
           onRefresh={loadSealed}
         />
+      )}
+
+      {/* TAB: SOLD / TRADED LEDGER */}
+      {tab === "ledger" && (
+        <SoldLedgerTab onChanged={loadCollection} />
       )}
 
       {/* TAB: CUSTOM COLLECTIONS */}
@@ -1794,9 +1871,63 @@ export default function CollectionPage() {
                 <option value="purchased">Show: Purchased Singles Only</option>
               </select>
             </div>
+
+            {/* UK Set Filter + 9-Pocket Ghost Missing Slots Toggle */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <select
+                value={binderSetFilter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBinderSetFilter(val);
+                  if (!val) setShowGhostSlots(false);
+                }}
+                className="input-field text-xs flex-1 min-w-[200px]"
+                aria-label="Filter binder by UK set"
+              >
+                <option value="">All UK Sets in My Collection</option>
+                {sets.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.standardOwned}/{s.standardTotal})
+                  </option>
+                ))}
+              </select>
+
+              {viewMode === "binder" && binderSetFilter && (
+                <button
+                  type="button"
+                  onClick={() => setShowGhostSlots((v) => !v)}
+                  className={
+                    showGhostSlots
+                      ? "btn-primary px-3 py-2 text-xs inline-flex items-center gap-1.5"
+                      : "btn-secondary px-3 py-2 text-xs inline-flex items-center gap-1.5"
+                  }
+                >
+                  <Ghost className="w-3.5 h-3.5" />
+                  <span>
+                    {showGhostSlots ? "Showing Missing Slots" : "Show Missing Slots"}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {loading ? (
+          {viewMode === "binder" && showGhostSlots && binderSetFilter ? (
+            <GhostSetBinderView
+              setId={binderSetFilter}
+              setName={
+                sets.find((s) => s.id === binderSetFilter)?.name ?? "UK Set"
+              }
+              ownedCardIds={new Set(items.map((i) => i.cardId))}
+              ownedQtyMap={(() => {
+                const map = new Map<string, number>();
+                for (const it of items) {
+                  map.set(it.cardId, (map.get(it.cardId) ?? 0) + it.quantity);
+                }
+                return map;
+              })()}
+              onInspectCard={(card) => setInspectCard(card)}
+            />
+          ) : loading ? (
             <div className="text-sm opacity-70 py-8 text-center">
               Loading collection...
             </div>
