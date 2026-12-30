@@ -29,12 +29,30 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build Android Debug APK
+      - name: Restore persistent signing keystore (for smooth in-place upgrades)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Restored persistent Android signing keystore."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set — using ephemeral debug keystore."
+          fi
+
+      - name: Build Android APK
         working-directory: android
         run: gradle assembleDebug --no-daemon
 
-      - name: Rename APK for direct download
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk pkm-tcg-builder-android.apk
+      - name: Prepare APK & version metadata
+        id: meta
+        run: |
+          VERSION=$(grep -E 'versionName\s*=' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          STAMP=$(date -u +"%d %b %Y %H:%M UTC")
+          echo "version=${VERSION:-1.0.0}" >> "$GITHUB_OUTPUT"
+          echo "stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          cp android/app/build/outputs/apk/debug/app-debug.apk pkm-tcg-builder-android.apk
 
       - name: Upload PKM TCG Builder Android APK Artifact
         uses: actions/upload-artifact@v4
@@ -46,12 +64,24 @@ jobs:
       - name: Publish Direct APK to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_STAMP: ${{ steps.meta.outputs.stamp }}
+          SHORT_SHA: ${{ github.sha }}
         run: |
           TAG="android-latest"
+          TITLE="Android Companion App v${APP_VERSION} (${BUILD_STAMP})"
+          NOTES="Direct APK download for **PKM TCG Builder Android Companion v${APP_VERSION}** (CameraX telephoto zoom + on-device Google ML Kit OCR).
+
+          - **Built:** ${BUILD_STAMP}
+          - **Commit:** \`${SHORT_SHA:0:7}\`
+          - Tap **\`pkm-tcg-builder-android.apk\`** below to download and install directly on Android."
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" pkm-tcg-builder-android.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
           else
             gh release create "$TAG" pkm-tcg-builder-android.apk \
-              --title "Android Companion App (CameraX + ML Kit)" \
-              --notes "Direct APK download for PKM TCG Builder Android Companion (CameraX telephoto zoom + on-device Google ML Kit OCR). Tap pkm-tcg-builder-android.apk below to install on Android."
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
           fi

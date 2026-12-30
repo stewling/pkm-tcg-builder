@@ -11,19 +11,23 @@ import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -46,6 +50,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class NativeCandidate(
     val cardId: String,
@@ -68,6 +73,7 @@ class NativeScannerActivity : AppCompatActivity() {
 
     private lateinit var previewView: PreviewView
     private lateinit var scanOverlay: ScanOverlayView
+    private lateinit var shutterFlashView: View
     private lateinit var txtStatus: TextView
     private lateinit var tabSingle: TextView
     private lateinit var tabBinder: TextView
@@ -75,6 +81,13 @@ class NativeScannerActivity : AppCompatActivity() {
     private lateinit var btnCaptureScan: View
     private lateinit var shutterInner: View
     private lateinit var txtSessionCounter: TextView
+    private lateinit var btnAutoToggle: TextView
+
+    private lateinit var capturedPreviewOverlay: View
+    private lateinit var imgFrozenPreview: ImageView
+    private lateinit var txtCapturedTitle: TextView
+    private lateinit var txtCapturedSub: TextView
+    private lateinit var btnCancelScan: TextView
 
     private lateinit var btnZoom1: TextView
     private lateinit var btnZoom15: TextView
@@ -93,15 +106,30 @@ class NativeScannerActivity : AppCompatActivity() {
     private lateinit var btnAddMatched: Button
     private lateinit var btnNextCandidate: Button
 
+    private lateinit var binderReviewOverlay: LinearLayout
+    private lateinit var txtBinderReviewTitle: TextView
+    private lateinit var binderReviewList: LinearLayout
+    private lateinit var btnAddSelectedBinder: Button
+
     private var serverUrl: String = ""
     private var cookieHeader: String = ""
     private var scanMode: String = "single" // "single" | "binder"
     private var torchEnabled = false
+    private var autoScanMode = 1 // 0 = Manual, 1 = Auto (confirm), 2 = Hands-Free Auto-Add (>=90%)
     private var busy = false
+    private var scanGeneration = 0
     private var addedCount = 0
     private var selectedVariant = "normal"
     private var selectedQty = 1
     private var activeZoom = 2.0f
+
+    // Continuous ML Kit Auto-Scan (Barcode-Style) stability & cooldown state
+    private val analyzingFrame = AtomicBoolean(false)
+    private var lastAutoAnalyzeMs = 0L
+    private var lastAutoSignature = ""
+    private var pendingStableSig = ""
+    private var stableFrameCount = 0
+    private var lastAutoTriggerMs = 0L
 
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -121,6 +149,7 @@ class NativeScannerActivity : AppCompatActivity() {
 
     private var activeCandidates: List<NativeCandidate> = emptyList()
     private var activeCandidateIdx = 0
+    private var binderReviewItems: MutableList<Pair<NativeCandidate, Boolean>> = mutableListOf()
 
     private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -147,6 +176,7 @@ class NativeScannerActivity : AppCompatActivity() {
 
         previewView = findViewById(R.id.previewView)
         scanOverlay = findViewById(R.id.scanOverlay)
+        shutterFlashView = findViewById(R.id.shutterFlashView)
         txtStatus = findViewById(R.id.txtStatus)
         tabSingle = findViewById(R.id.tabSingle)
         tabBinder = findViewById(R.id.tabBinder)
@@ -154,6 +184,13 @@ class NativeScannerActivity : AppCompatActivity() {
         btnCaptureScan = findViewById(R.id.btnCaptureScan)
         shutterInner = findViewById(R.id.shutterInner)
         txtSessionCounter = findViewById(R.id.txtSessionCounter)
+        btnAutoToggle = findViewById(R.id.btnAutoToggle)
+
+        capturedPreviewOverlay = findViewById(R.id.capturedPreviewOverlay)
+        imgFrozenPreview = findViewById(R.id.imgFrozenPreview)
+        txtCapturedTitle = findViewById(R.id.txtCapturedTitle)
+        txtCapturedSub = findViewById(R.id.txtCapturedSub)
+        btnCancelScan = findViewById(R.id.btnCancelScan)
 
         btnZoom1 = findViewById(R.id.btnZoom1)
         btnZoom15 = findViewById(R.id.btnZoom15)
@@ -172,18 +209,46 @@ class NativeScannerActivity : AppCompatActivity() {
         btnAddMatched = findViewById(R.id.btnAddMatched)
         btnNextCandidate = findViewById(R.id.btnNextCandidate)
 
+        binderReviewOverlay = findViewById(R.id.binderReviewOverlay)
+        txtBinderReviewTitle = findViewById(R.id.txtBinderReviewTitle)
+        binderReviewList = findViewById(R.id.binderReviewList)
+        btnAddSelectedBinder = findViewById(R.id.btnAddSelectedBinder)
+
         cameraExecutor = Executors.newSingleThreadExecutor()
 
         findViewById<TextView>(R.id.btnClose).setOnClickListener { finishWithResult() }
+        btnCancelScan.setOnClickListener {
+            scanGeneration += 1
+            capturedPreviewOverlay.visibility = View.GONE
+            imgFrozenPreview.setImageDrawable(null)
+            busy = false
+            btnCaptureScan.isEnabled = true
+            shutterInner.alpha = 1f
+            scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
+            lastAutoTriggerMs = System.currentTimeMillis()
+            txtStatus.text = "Scan cancelled — ready to retake"
+        }
         findViewById<TextView>(R.id.btnDismissMatch).setOnClickListener {
             matchOverlay.visibility = View.GONE
             scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
+            lastAutoTriggerMs = System.currentTimeMillis()
+        }
+        findViewById<TextView>(R.id.btnCloseBinderReview).setOnClickListener {
+            binderReviewOverlay.visibility = View.GONE
+        }
+        btnAddSelectedBinder.setOnClickListener {
+            val picked = binderReviewItems.filter { it.second }.map { it.first }
+            if (picked.isNotEmpty()) {
+                binderReviewOverlay.visibility = View.GONE
+                bulkAddBinderCards(picked)
+            }
         }
 
         tabSingle.setOnClickListener {
             if (scanMode != "single") {
                 scanMode = "single"
                 matchOverlay.visibility = View.GONE
+                binderReviewOverlay.visibility = View.GONE
                 applyModeUi()
                 setHardwareZoom(2.0f)
             }
@@ -192,9 +257,18 @@ class NativeScannerActivity : AppCompatActivity() {
             if (scanMode != "binder") {
                 scanMode = "binder"
                 matchOverlay.visibility = View.GONE
+                binderReviewOverlay.visibility = View.GONE
                 applyModeUi()
                 setHardwareZoom(1.5f)
             }
+        }
+
+        btnAutoToggle.setOnClickListener {
+            autoScanMode = (autoScanMode + 1) % 3
+            stableFrameCount = 0
+            pendingStableSig = ""
+            applyAutoToggleUi()
+            applyModeUi()
         }
 
         btnTorch.setOnClickListener {
@@ -244,9 +318,23 @@ class NativeScannerActivity : AppCompatActivity() {
             addSingleCandidateToCollection(cand)
         }
 
-        // True native hardware tap-to-focus metering + animated yellow ring
+        // Smooth native Pinch-to-Zoom + Tap-to-Focus metering
+        val scaleDetector = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    val state = camera?.cameraInfo?.zoomState?.value ?: return false
+                    val nextZoom = (state.zoomRatio * detector.scaleFactor)
+                        .coerceIn(state.minZoomRatio, state.maxZoomRatio.coerceAtMost(4.5f))
+                    setHardwareZoom(nextZoom)
+                    return true
+                }
+            }
+        )
+
         previewView.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP) {
+            scaleDetector.onTouchEvent(event)
+            if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
                 scanOverlay.showFocusRing(event.x, event.y)
                 val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
                 val action = FocusMeteringAction.Builder(
@@ -256,13 +344,14 @@ class NativeScannerActivity : AppCompatActivity() {
                     .setAutoCancelDuration(3, TimeUnit.SECONDS)
                     .build()
                 camera?.cameraControl?.startFocusAndMetering(action)
-                txtStatus.text = "Focused · Tap shutter to scan"
+                txtStatus.text = "Focused (${String.format("%.1f", activeZoom)}×)"
             }
             true
         }
 
         setVariant("normal")
         updateQtyUi()
+        applyAutoToggleUi()
         applyModeUi()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
@@ -271,6 +360,28 @@ class NativeScannerActivity : AppCompatActivity() {
             startCameraX()
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun applyAutoToggleUi() {
+        val showAuto = scanMode == "single"
+        btnAutoToggle.visibility = if (showAuto) View.VISIBLE else View.INVISIBLE
+        when (autoScanMode) {
+            2 -> {
+                btnAutoToggle.text = "⚡ Auto-Add"
+                btnAutoToggle.setBackgroundResource(R.drawable.bg_pill_active)
+                btnAutoToggle.setTextColor(Color.parseColor("#10B981"))
+            }
+            1 -> {
+                btnAutoToggle.text = "⚡ Auto ON"
+                btnAutoToggle.setBackgroundResource(R.drawable.bg_pill_active)
+                btnAutoToggle.setTextColor(Color.parseColor("#38BDF8"))
+            }
+            else -> {
+                btnAutoToggle.text = "Manual"
+                btnAutoToggle.setBackgroundResource(R.drawable.bg_glass_pill)
+                btnAutoToggle.setTextColor(Color.parseColor("#94A3B8"))
+            }
         }
     }
 
@@ -283,11 +394,13 @@ class NativeScannerActivity : AppCompatActivity() {
         tabSingle.setTextColor(if (!isBinder) Color.WHITE else Color.parseColor("#94A3B8"))
         tabBinder.setBackgroundResource(if (isBinder) R.drawable.bg_glass_pill else 0)
         tabBinder.setTextColor(if (isBinder) Color.WHITE else Color.parseColor("#94A3B8"))
+        applyAutoToggleUi()
 
-        txtStatus.text = if (isBinder) {
-            "Align 9-pocket sheet inside grid · Try 1.5×–2× zoom"
-        } else {
-            "Align card inside brackets · Tap anywhere to focus"
+        txtStatus.text = when {
+            isBinder -> "Align 9-pocket sheet inside grid · Tap shutter to scan"
+            autoScanMode == 2 -> "Hands-Free Auto-Add ON · Hold card steady (≥90% auto-saves)"
+            autoScanMode == 1 -> "Auto-Scan ON · Hold card steady in frame"
+            else -> "Manual mode · Align card & tap shutter"
         }
     }
 
@@ -310,16 +423,18 @@ class NativeScannerActivity : AppCompatActivity() {
         val state = camera?.cameraInfo?.zoomState?.value
         if (state != null) {
             val clamped = ratio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+            activeZoom = clamped
             camera?.cameraControl?.setZoomRatio(clamped)
         }
         val activeColor = Color.parseColor("#38BDF8")
         val mutedColor = Color.parseColor("#CBD5E1")
-        btnZoom1.setTextColor(if (ratio < 1.25f) activeColor else mutedColor)
-        btnZoom15.setTextColor(if (ratio in 1.25f..1.75f) activeColor else mutedColor)
-        btnZoom2.setTextColor(if (ratio in 1.76f..2.5f) activeColor else mutedColor)
-        btnZoom3.setTextColor(if (ratio > 2.5f) activeColor else mutedColor)
+        btnZoom1.setTextColor(if (activeZoom < 1.25f) activeColor else mutedColor)
+        btnZoom15.setTextColor(if (activeZoom in 1.25f..1.75f) activeColor else mutedColor)
+        btnZoom2.setTextColor(if (activeZoom in 1.76f..2.5f) activeColor else mutedColor)
+        btnZoom3.setTextColor(if (activeZoom > 2.5f) activeColor else mutedColor)
     }
 
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
     private fun startCameraX() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
@@ -331,6 +446,16 @@ class NativeScannerActivity : AppCompatActivity() {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .build()
 
+            // Lightweight live ML Kit trigger for Continuous Auto-Scan in Single Card mode
+            val imageAnalysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+                .also { analysis ->
+                    analysis.setAnalyzer(cameraExecutor) { proxy ->
+                        processLiveAutoFrame(proxy)
+                    }
+                }
+
             val viewPort = previewView.viewPort
             provider.unbindAll()
 
@@ -338,6 +463,7 @@ class NativeScannerActivity : AppCompatActivity() {
                 val group = UseCaseGroup.Builder()
                     .addUseCase(preview)
                     .addUseCase(imageCapture!!)
+                    .addUseCase(imageAnalysis)
                     .setViewPort(viewPort)
                     .build()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, group)
@@ -346,7 +472,8 @@ class NativeScannerActivity : AppCompatActivity() {
                     this,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
-                    imageCapture!!
+                    imageCapture!!,
+                    imageAnalysis
                 )
             }
 
@@ -356,16 +483,132 @@ class NativeScannerActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun captureAndScan() {
+    @ExperimentalGetImage
+    private fun processLiveAutoFrame(imageProxy: ImageProxy) {
+        val now = System.currentTimeMillis()
+        if (
+            scanMode != "single" ||
+            autoScanMode == 0 ||
+            busy ||
+            capturedPreviewOverlay.visibility == View.VISIBLE ||
+            matchOverlay.visibility == View.VISIBLE ||
+            binderReviewOverlay.visibility == View.VISIBLE ||
+            now - lastAutoAnalyzeMs < 480L ||
+            now - lastAutoTriggerMs < 1800L ||
+            !analyzingFrame.compareAndSet(false, true)
+        ) {
+            imageProxy.close()
+            return
+        }
+
+        lastAutoAnalyzeMs = now
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            analyzingFrame.set(false)
+            imageProxy.close()
+            return
+        }
+
+        val rot = imageProxy.imageInfo.rotationDegrees
+        val uprightW = (if (rot == 90 || rot == 270) imageProxy.height else imageProxy.width)
+            .toFloat().coerceAtLeast(1f)
+        val uprightH = (if (rot == 90 || rot == 270) imageProxy.width else imageProxy.height)
+            .toFloat().coerceAtLeast(1f)
+
+        val inputImage = InputImage.fromMediaImage(mediaImage, rot)
+        textRecognizer.process(inputImage)
+            .addOnSuccessListener { visionText ->
+                // Inspect ONLY text lines inside the central card cutout so neighboring binder cards don't trigger!
+                val centerText = StringBuilder()
+                for (block in visionText.textBlocks) {
+                    for (line in block.lines) {
+                        val box = line.boundingBox ?: continue
+                        val cxFrac = box.exactCenterX() / uprightW
+                        val cyFrac = box.exactCenterY() / uprightH
+                        if (cxFrac in 0.14f..0.86f && cyFrac in 0.12f..0.86f) {
+                            centerText.append(line.text).append(" ")
+                        }
+                    }
+                }
+                val raw = centerText.toString().trim()
+
+                // Trigger automatic HD scan when ML Kit cleanly sees Pokemon card markers inside the cutout
+                val looksLikeCard = Regex(
+                    """(\bHP\s*\d{2,3}\b|\b\d{2,3}\s*HP\b|\b\d{1,3}\s*/\s*\d{2,3}\b|\b(?:MEP|SVP|SWSH|SM|XY|BW)\s*(?:EN\s*)?\d{1,3}\b|\b(?:BASIC|STAGE\s*[12]|TRAINER|SUPPORTER|ITEM|STADIUM|ENERGY)\b)""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(raw)
+
+                val sig = raw.lowercase().replace(Regex("[^a-z0-9]"), "").take(24)
+
+                if (!looksLikeCard || sig.length < 6) {
+                    // Card left the frame — reset so scanning a 2nd copy of the same card works immediately!
+                    stableFrameCount = 0
+                    pendingStableSig = ""
+                    lastAutoSignature = ""
+                    return@addOnSuccessListener
+                }
+
+                // Skip re-scanning the exact same card while it hasn't moved away yet
+                if (sig == lastAutoSignature) {
+                    return@addOnSuccessListener
+                }
+
+                // Wait for 2 consecutive sharp frames (~480ms apart) so we never snap blurry mid-motion!
+                val sharesPrefix = pendingStableSig.length >= 4 &&
+                    (sig.startsWith(pendingStableSig.take(4)) || pendingStableSig.startsWith(sig.take(4)))
+                if (sharesPrefix) {
+                    stableFrameCount += 1
+                } else {
+                    pendingStableSig = sig
+                    stableFrameCount = 1
+                    runOnUiThread {
+                        if (!busy && matchOverlay.visibility != View.VISIBLE) {
+                            txtStatus.text = "Card detected — hold steady..."
+                        }
+                    }
+                }
+
+                if (stableFrameCount >= 2 && !busy) {
+                    lastAutoSignature = sig
+                    stableFrameCount = 0
+                    pendingStableSig = ""
+                    lastAutoTriggerMs = System.currentTimeMillis()
+                    runOnUiThread {
+                        if (!busy && matchOverlay.visibility != View.VISIBLE) {
+                            captureAndScan(isAutoTrigger = true)
+                        }
+                    }
+                }
+            }
+            .addOnCompleteListener {
+                analyzingFrame.set(false)
+                imageProxy.close()
+            }
+    }
+
+    private fun triggerShutterFlash() {
+        shutterFlashView.animate().cancel()
+        shutterFlashView.alpha = 0.78f
+        shutterFlashView.visibility = View.VISIBLE
+        shutterFlashView.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .withEndAction { shutterFlashView.visibility = View.GONE }
+            .start()
+    }
+
+    private fun captureAndScan(isAutoTrigger: Boolean = false) {
         val capture = imageCapture ?: return
+        val gen = ++scanGeneration
+        val modeAtCapture = scanMode
         busy = true
         btnCaptureScan.isEnabled = false
         shutterInner.alpha = 0.45f
         scanOverlay.frameState = ScanOverlayView.FrameState.SCANNING
-        txtStatus.text = if (scanMode == "binder") {
-            "Capturing HD 9-pocket binder page..."
-        } else {
-            "Reading card with ML Kit + ZNCC..."
+        txtStatus.text = when {
+            modeAtCapture == "binder" -> "Snapping HD 9-pocket binder photo..."
+            isAutoTrigger -> "⚡ Card locked — matching..."
+            else -> "Snapping & matching card..."
         }
 
         capture.takePicture(
@@ -375,23 +618,48 @@ class NativeScannerActivity : AppCompatActivity() {
                     try {
                         val cropped = cropImageProxyToCutout(image)
                         image.close()
+                        if (gen != scanGeneration) return
                         if (cropped == null) {
-                            resetBusy("Capture failed — please try again.")
+                            resetBusy("Capture failed — please try again.", gen)
                             return
                         }
-                        if (scanMode == "binder") {
-                            uploadBinderPage(cropped)
+
+                        runOnUiThread {
+                            if (gen != scanGeneration) return@runOnUiThread
+                            if (modeAtCapture == "binder") {
+                                // In 9-Pocket Binder mode, freeze the captured photo full-screen with
+                                // an unmistakable "You can lower your phone" progress card!
+                                triggerShutterFlash()
+                                vibrateLight()
+                                imgFrozenPreview.setImageBitmap(cropped)
+                                txtCapturedTitle.text = "Binder Photo Captured!"
+                                txtCapturedSub.text = "Step 1/2 · Reading card text across 9 pockets..."
+                                capturedPreviewOverlay.visibility = View.VISIBLE
+                            } else {
+                                // In Single Card mode (barcode-style), keep the live viewfinder snappy
+                                // with a subtle shutter flash and glowing status pill!
+                                if (!isAutoTrigger) triggerShutterFlash()
+                                txtStatus.text = if (isAutoTrigger) {
+                                    "⚡ Matching card..."
+                                } else {
+                                    "Matching card..."
+                                }
+                            }
+                        }
+
+                        if (modeAtCapture == "binder") {
+                            runMlKitThenUploadBinder(cropped, gen)
                         } else {
-                            runMlKitThenUploadSingle(cropped)
+                            runMlKitThenUploadSingle(cropped, gen, isAutoTrigger)
                         }
                     } catch (e: Exception) {
                         image.close()
-                        resetBusy("Error: ${e.message}")
+                        resetBusy("Error: ${e.message}", gen)
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    resetBusy("Camera error: ${exception.message}")
+                    resetBusy("Camera error: ${exception.message}", gen)
                 }
             }
         )
@@ -411,7 +679,6 @@ class NativeScannerActivity : AppCompatActivity() {
             rawBitmap
         }
 
-        // Exact 1:1 coordinate mapping from ScanOverlayView cutout onto ViewPort-aligned capture
         val pvW = previewView.width.toFloat().coerceAtLeast(1f)
         val pvH = previewView.height.toFloat().coerceAtLeast(1f)
         val cutout = scanOverlay.getCutoutRect()
@@ -441,22 +708,25 @@ class NativeScannerActivity : AppCompatActivity() {
         }
     }
 
-    private fun runMlKitThenUploadSingle(bitmap: Bitmap) {
+    private fun runMlKitThenUploadSingle(bitmap: Bitmap, gen: Int, isAutoTrigger: Boolean) {
         val inputImage = InputImage.fromBitmap(bitmap, 0)
         textRecognizer.process(inputImage)
             .addOnSuccessListener { visionText ->
+                if (gen != scanGeneration) return@addOnSuccessListener
                 val h = bitmap.height.toFloat().coerceAtLeast(1f)
                 val headerBuf = StringBuilder()
                 val bodyBuf = StringBuilder()
                 val footerBuf = StringBuilder()
 
                 for (block in visionText.textBlocks) {
-                    val box = block.boundingBox
-                    val centerYFrac = if (box != null) (box.exactCenterY() / h) else 0.5f
-                    when {
-                        centerYFrac <= 0.23f -> headerBuf.append(block.text).append(" ")
-                        centerYFrac >= 0.74f -> footerBuf.append(block.text).append(" ")
-                        else -> bodyBuf.append(block.text).append(" ")
+                    for (line in block.lines) {
+                        val box = line.boundingBox ?: block.boundingBox
+                        val centerYFrac = if (box != null) (box.exactCenterY() / h) else 0.5f
+                        when {
+                            centerYFrac <= 0.23f -> headerBuf.append(line.text).append(" ")
+                            centerYFrac >= 0.74f -> footerBuf.append(line.text).append(" ")
+                            else -> bodyBuf.append(line.text).append(" ")
+                        }
                     }
                 }
 
@@ -465,13 +735,82 @@ class NativeScannerActivity : AppCompatActivity() {
                         bitmap,
                         headerBuf.toString().trim(),
                         footerBuf.toString().trim(),
-                        bodyBuf.toString().trim()
+                        bodyBuf.toString().trim(),
+                        gen,
+                        isAutoTrigger
                     )
                 }
             }
             .addOnFailureListener {
+                if (gen != scanGeneration) return@addOnFailureListener
                 cameraExecutor.execute {
-                    uploadSingleCard(bitmap, "", "", "")
+                    uploadSingleCard(bitmap, "", "", "", gen, isAutoTrigger)
+                }
+            }
+    }
+
+    private fun runMlKitThenUploadBinder(bitmap: Bitmap, gen: Int) {
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        textRecognizer.process(inputImage)
+            .addOnSuccessListener { visionText ->
+                if (gen != scanGeneration) return@addOnSuccessListener
+                val w = bitmap.width.toFloat().coerceAtLeast(1f)
+                val h = bitmap.height.toFloat().coerceAtLeast(1f)
+                val cellH = h / 3f
+
+                val headers = Array(9) { StringBuilder() }
+                val bodies = Array(9) { StringBuilder() }
+                val footers = Array(9) { StringBuilder() }
+
+                // Bucket individual ML Kit lines (not merged blocks) into their exact 3x3 pocket
+                // so adjacent cards' names/HP never bleed across pocket seams!
+                for (block in visionText.textBlocks) {
+                    for (line in block.lines) {
+                        val box = line.boundingBox ?: continue
+                        val cx = box.exactCenterX()
+                        val cy = box.exactCenterY()
+                        val col = ((cx / w) * 3f).toInt().coerceIn(0, 2)
+                        val row = ((cy / h) * 3f).toInt().coerceIn(0, 2)
+                        val slotIdx = row * 3 + col
+                        val localYFrac = ((cy - row * cellH) / cellH).coerceIn(0f, 1f)
+                        when {
+                            localYFrac <= 0.25f -> headers[slotIdx].append(line.text).append(" ")
+                            localYFrac >= 0.72f -> footers[slotIdx].append(line.text).append(" ")
+                            else -> bodies[slotIdx].append(line.text).append(" ")
+                        }
+                    }
+                }
+
+                val pocketsJson = JSONArray()
+                for (i in 0 until 9) {
+                    pocketsJson.put(
+                        JSONObject().apply {
+                            put("headerText", headers[i].toString().trim())
+                            put("bodyText", bodies[i].toString().trim())
+                            put("footerText", footers[i].toString().trim())
+                        }
+                    )
+                }
+
+                runOnUiThread {
+                    if (gen == scanGeneration) {
+                        txtCapturedSub.text = "Step 2/2 · Matching 9 pockets against UK database..."
+                    }
+                }
+
+                cameraExecutor.execute {
+                    uploadBinderPage(bitmap, pocketsJson.toString(), gen)
+                }
+            }
+            .addOnFailureListener {
+                if (gen != scanGeneration) return@addOnFailureListener
+                runOnUiThread {
+                    if (gen == scanGeneration) {
+                        txtCapturedSub.text = "Step 2/2 · Matching 9 pockets against UK database..."
+                    }
+                }
+                cameraExecutor.execute {
+                    uploadBinderPage(bitmap, "", gen)
                 }
             }
     }
@@ -486,9 +825,12 @@ class NativeScannerActivity : AppCompatActivity() {
         bitmap: Bitmap,
         headerText: String,
         footerText: String,
-        bodyText: String
+        bodyText: String,
+        gen: Int,
+        isAutoTrigger: Boolean
     ) {
         try {
+            if (gen != scanGeneration) return
             val jpegBytes = bitmapToJpeg(bitmap, 90)
             val reqBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -514,9 +856,10 @@ class NativeScannerActivity : AppCompatActivity() {
                 .build()
 
             httpClient.newCall(request).execute().use { resp ->
+                if (gen != scanGeneration) return
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    resetBusy("Server returned ${resp.code} — make sure you're logged in.")
+                    resetBusy("Server returned ${resp.code} — make sure you're logged in.", gen)
                     return
                 }
                 val json = JSONObject(bodyStr)
@@ -539,26 +882,44 @@ class NativeScannerActivity : AppCompatActivity() {
                 }
 
                 runOnUiThread {
+                    if (gen != scanGeneration) return@runOnUiThread
+                    capturedPreviewOverlay.visibility = View.GONE
+                    imgFrozenPreview.setImageDrawable(null)
                     busy = false
                     btnCaptureScan.isEnabled = true
                     shutterInner.alpha = 1f
                     if (parsed.isEmpty()) {
                         scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
-                        txtStatus.text = "No match — try 2× zoom & tap card to focus"
+                        lastAutoSignature = ""
+                        txtStatus.text = if (isAutoTrigger) {
+                            "Auto-Scan ON · Adjust lighting or tap card to focus"
+                        } else {
+                            "No match — adjust lighting & tap card to focus"
+                        }
                     } else {
-                        vibrateLight()
-                        scanOverlay.frameState = ScanOverlayView.FrameState.MATCHED
-                        activeCandidates = parsed
-                        activeCandidateIdx = 0
-                        selectedQty = 1
-                        updateQtyUi()
-                        renderCandidateOverlay()
-                        txtStatus.text = "Matched! Confirm or tap Next"
+                        val top = parsed[0]
+                        // Hands-Free Auto-Add (Barcode Mode): immediately add high-certainty (>=90%) matches!
+                        if (isAutoTrigger && autoScanMode == 2 && top.confidence >= 90) {
+                            vibrateLight()
+                            scanOverlay.frameState = ScanOverlayView.FrameState.MATCHED
+                            txtStatus.text = "✓ Auto-Adding ${top.name} (#${top.localId})..."
+                            selectedQty = 1
+                            addSingleCandidateToCollection(top, isHandsFreeAuto = true)
+                        } else {
+                            vibrateLight()
+                            scanOverlay.frameState = ScanOverlayView.FrameState.MATCHED
+                            activeCandidates = parsed
+                            activeCandidateIdx = 0
+                            selectedQty = 1
+                            updateQtyUi()
+                            renderCandidateOverlay()
+                            txtStatus.text = "Matched! Confirm or tap Next"
+                        }
                     }
                 }
             }
         } catch (e: Exception) {
-            resetBusy("Upload failed: ${e.message}")
+            resetBusy("Upload failed: ${e.message}", gen)
         }
     }
 
@@ -571,11 +932,11 @@ class NativeScannerActivity : AppCompatActivity() {
         btnNextCandidate.visibility = if (activeCandidates.size > 1) View.VISIBLE else View.GONE
         btnNextCandidate.text = "Next (${activeCandidateIdx + 1}/${activeCandidates.size})"
         matchOverlay.visibility = View.VISIBLE
-        loadThumbAsync(cand.thumbUrl)
+        loadThumbInto(imgMatchThumb, cand.thumbUrl)
     }
 
-    private fun loadThumbAsync(rawUrl: String) {
-        imgMatchThumb.setImageDrawable(null)
+    private fun loadThumbInto(target: ImageView, rawUrl: String) {
+        target.setImageDrawable(null)
         if (rawUrl.isBlank()) return
         val fullUrl = if (rawUrl.startsWith("http")) rawUrl else "$serverUrl$rawUrl"
         cameraExecutor.execute {
@@ -592,7 +953,7 @@ class NativeScannerActivity : AppCompatActivity() {
                     val bytes = resp.body?.bytes() ?: return@use
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use
                     runOnUiThread {
-                        imgMatchThumb.setImageBitmap(bmp)
+                        target.setImageBitmap(bmp)
                     }
                 }
             } catch (_: Exception) {
@@ -601,15 +962,20 @@ class NativeScannerActivity : AppCompatActivity() {
         }
     }
 
-    private fun addSingleCandidateToCollection(cand: NativeCandidate) {
+    private fun addSingleCandidateToCollection(
+        cand: NativeCandidate,
+        isHandsFreeAuto: Boolean = false
+    ) {
         btnAddMatched.isEnabled = false
+        val qtyToAdd = if (isHandsFreeAuto) 1 else selectedQty
+        val variantToAdd = if (isHandsFreeAuto) "normal" else selectedVariant
         cameraExecutor.execute {
             try {
                 val payload = JSONObject().apply {
                     put("cardId", cand.cardId)
-                    put("variant", selectedVariant)
+                    put("variant", variantToAdd)
                     put("condition", "NM")
-                    put("quantity", selectedQty)
+                    put("quantity", qtyToAdd)
                 }
                 val request = Request.Builder()
                     .url("$serverUrl/api/collection")
@@ -624,13 +990,24 @@ class NativeScannerActivity : AppCompatActivity() {
                     runOnUiThread {
                         btnAddMatched.isEnabled = true
                         if (resp.isSuccessful) {
-                            addedCount += selectedQty
+                            addedCount += qtyToAdd
                             txtSessionCounter.text = "$addedCount added"
                             vibrateLight()
                             matchOverlay.visibility = View.GONE
-                            scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
-                            txtStatus.text = "Added ${selectedQty}× ${cand.name}!"
+                            lastAutoTriggerMs = System.currentTimeMillis()
+                            if (isHandsFreeAuto) {
+                                txtStatus.text = "✓ Auto-Added ${cand.name} #${cand.localId} · Slide next card!"
+                                previewView.postDelayed({
+                                    if (!busy && matchOverlay.visibility != View.VISIBLE) {
+                                        scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
+                                    }
+                                }, 900L)
+                            } else {
+                                scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
+                                txtStatus.text = "Added ${qtyToAdd}× ${cand.name}! Slide next card..."
+                            }
                         } else {
+                            scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
                             Toast.makeText(this, "Failed to add card (${resp.code})", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -638,16 +1015,18 @@ class NativeScannerActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     btnAddMatched.isEnabled = true
+                    scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
                     Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    private fun uploadBinderPage(bitmap: Bitmap) {
+    private fun uploadBinderPage(bitmap: Bitmap, clientPocketOcrJson: String, gen: Int) {
         try {
+            if (gen != scanGeneration) return
             val jpegBytes = bitmapToJpeg(bitmap, 92)
-            val reqBody = MultipartBody.Builder()
+            val bodyBuilder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart(
                     "image",
@@ -655,7 +1034,10 @@ class NativeScannerActivity : AppCompatActivity() {
                     jpegBytes.toRequestBody("image/jpeg".toMediaType())
                 )
                 .addFormDataPart("layout", "3x3")
-                .build()
+            if (clientPocketOcrJson.isNotBlank()) {
+                bodyBuilder.addFormDataPart("clientPocketOcrJson", clientPocketOcrJson)
+            }
+            val reqBody = bodyBuilder.build()
 
             val request = Request.Builder()
                 .url("$serverUrl/api/scan/binder")
@@ -667,9 +1049,10 @@ class NativeScannerActivity : AppCompatActivity() {
                 .build()
 
             httpClient.newCall(request).execute().use { resp ->
+                if (gen != scanGeneration) return
                 val bodyStr = resp.body?.string() ?: ""
                 if (!resp.isSuccessful) {
-                    resetBusy("Binder scan error (${resp.code})")
+                    resetBusy("Binder scan error (${resp.code})", gen)
                     return
                 }
                 val json = JSONObject(bodyStr)
@@ -696,39 +1079,106 @@ class NativeScannerActivity : AppCompatActivity() {
                 }
 
                 runOnUiThread {
+                    if (gen != scanGeneration) return@runOnUiThread
+                    capturedPreviewOverlay.visibility = View.GONE
+                    imgFrozenPreview.setImageDrawable(null)
                     busy = false
                     btnCaptureScan.isEnabled = true
                     shutterInner.alpha = 1f
                     scanOverlay.frameState = ScanOverlayView.FrameState.IDLE
                     if (matched.isEmpty()) {
-                        txtStatus.text = "No pockets matched — try 1.5× zoom & flat lighting"
+                        txtStatus.text = "No pockets matched — hold flat in even lighting"
                         return@runOnUiThread
                     }
                     vibrateLight()
-                    val labels = matched.map { (pocketNum, c) ->
-                        "#$pocketNum: ${c.name} (${c.setName} #${c.localId} · ${c.confidence}%)"
-                    }.toTypedArray()
-                    val checked = BooleanArray(matched.size) { idx ->
-                        matched[idx].second.confidence >= 55
-                    }
-
-                    AlertDialog.Builder(this)
-                        .setTitle("9-Pocket Matches (${matched.size}/9)")
-                        .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                            checked[which] = isChecked
-                        }
-                        .setPositiveButton("Add Selected") { _, _ ->
-                            val picked = matched.filterIndexed { idx, _ -> checked[idx] }
-                                .map { it.second }
-                            if (picked.isNotEmpty()) bulkAddBinderCards(picked)
-                        }
-                        .setNegativeButton("Retake", null)
-                        .show()
+                    showBinderReviewSheet(matched)
                 }
             }
         } catch (e: Exception) {
-            resetBusy("Binder upload failed: ${e.message}")
+            resetBusy("Binder upload failed: ${e.message}", gen)
         }
+    }
+
+    private fun showBinderReviewSheet(matched: List<Pair<Int, NativeCandidate>>) {
+        binderReviewItems = matched.map { (_, c) -> c to (c.confidence >= 55) }.toMutableList()
+        txtBinderReviewTitle.text = "9-Pocket Matches (${matched.size}/9)"
+        binderReviewList.removeAllViews()
+
+        val dp = resources.displayMetrics.density
+        matched.forEachIndexed { idx, (pocketNum, cand) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_card_dark)
+                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * dp).toInt() }
+            }
+
+            val cb = CheckBox(this).apply {
+                isChecked = binderReviewItems[idx].second
+                setOnCheckedChangeListener { _, isChecked ->
+                    binderReviewItems[idx] = cand to isChecked
+                    updateBinderAddButtonLabel()
+                }
+            }
+            val thumb = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (62 * dp).toInt()).apply {
+                    marginStart = (4 * dp).toInt()
+                    marginEnd = (10 * dp).toInt()
+                }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#1E293B"))
+            }
+            loadThumbInto(thumb, cand.thumbUrl)
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val titleTv = TextView(this).apply {
+                text = "#$pocketNum · ${cand.name}"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val priceStr = cand.avgGbp?.let { " · £${String.format("%.2f", it)}" } ?: ""
+            val metaTv = TextView(this).apply {
+                text = "${cand.setName} #${cand.localId}$priceStr"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11f
+            }
+            val confTv = TextView(this).apply {
+                text = "${cand.confidence}% confidence"
+                setTextColor(
+                    if (cand.confidence >= 70) Color.parseColor("#10B981")
+                    else Color.parseColor("#F59E0B")
+                )
+                textSize = 11f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+
+            infoCol.addView(titleTv)
+            infoCol.addView(metaTv)
+            infoCol.addView(confTv)
+
+            row.addView(cb)
+            row.addView(thumb)
+            row.addView(infoCol)
+            row.setOnClickListener { cb.isChecked = !cb.isChecked }
+            binderReviewList.addView(row)
+        }
+
+        updateBinderAddButtonLabel()
+        binderReviewOverlay.visibility = View.VISIBLE
+    }
+
+    private fun updateBinderAddButtonLabel() {
+        val count = binderReviewItems.count { it.second }
+        btnAddSelectedBinder.isEnabled = count > 0
+        btnAddSelectedBinder.text = "Add $count Selected Pocket${if (count == 1) "" else "s"} to Binder"
     }
 
     private fun bulkAddBinderCards(cards: List<NativeCandidate>) {
@@ -776,8 +1226,11 @@ class NativeScannerActivity : AppCompatActivity() {
         }
     }
 
-    private fun resetBusy(message: String) {
+    private fun resetBusy(message: String, gen: Int = scanGeneration) {
         runOnUiThread {
+            if (gen != scanGeneration) return@runOnUiThread
+            capturedPreviewOverlay.visibility = View.GONE
+            imgFrozenPreview.setImageDrawable(null)
             busy = false
             btnCaptureScan.isEnabled = true
             shutterInner.alpha = 1f

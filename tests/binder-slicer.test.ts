@@ -84,4 +84,42 @@ describe("Binder Page Slicer & Empty Pocket Detection", () => {
     expect(meta.width ?? 300).toBeLessThan(275);
     expect(meta.height ?? 420).toBeLessThan(390);
   });
+
+  it("treats empty dark binder sleeves with bright white ceiling glare as empty", async () => {
+    const glaringEmptySleeveSvg = `
+      <svg width="200" height="280" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="280" fill="#18191d"/>
+        <ellipse cx="145" cy="85" rx="42" ry="26" fill="#d8dce2"/>
+        <ellipse cx="150" cy="82" rx="22" ry="12" fill="#f8fafc"/>
+      </svg>
+    `;
+    const buf = await sharp(Buffer.from(glaringEmptySleeveSvg))
+      .jpeg({ quality: 90 })
+      .toBuffer();
+
+    expect(await isPocketLikelyEmpty(buf)).toBe(true);
+  });
+
+  it("trims 16% black binder margins around single-card captures down to the card border", async () => {
+    // Mirrors a sleeved classic yellow-border Ditto inside a dark binder pocket (~16% black margin on all 4 sides)
+    const sleevedCardSvg = `
+      <svg width="400" height="560" xmlns="http://www.w3.org/2000/svg">
+        <rect width="400" height="560" fill="#16171a"/>
+        <rect x="64" y="88" width="272" height="384" rx="14" fill="#facc15"/>
+        <rect x="82" y="138" width="236" height="148" fill="#7c3aed"/>
+        <rect x="82" y="302" width="236" height="150" fill="#e5e7eb"/>
+      </svg>
+    `;
+    const buf = await sharp(Buffer.from(sleevedCardSvg))
+      .jpeg({ quality: 92 })
+      .toBuffer();
+
+    const trimmed = await trimBinderPocketToCard(buf, {
+      maxTrimFrac: 0.24,
+      fallbackInset: false,
+    });
+    const meta = await sharp(trimmed).metadata();
+    expect(meta.width ?? 400).toBeLessThan(310);
+    expect(meta.height ?? 560).toBeLessThan(430);
+  });
 });

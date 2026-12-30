@@ -12,6 +12,7 @@ import {
   Save,
   ShieldAlert,
   Star,
+  Trash2,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -89,10 +90,12 @@ export function CardDetailModal({
   const [variant, setVariant] = useState("normal");
   const [condition, setCondition] = useState("NM");
   const [quantityInput, setQuantityInput] = useState("1");
-  const parsedQty = Math.max(
-    1,
-    Math.min(99, Number.parseInt(quantityInput, 10) || 1)
-  );
+  const rawParsedQty = Number.parseInt(quantityInput, 10);
+  const minAllowedQty = editingEntryId ? 0 : 1;
+  const parsedQty = Number.isNaN(rawParsedQty)
+    ? minAllowedQty
+    : Math.max(minAllowedQty, Math.min(99, rawParsedQty));
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [paidGbpInput, setPaidGbpInput] = useState("");
   const [isPackPull, setIsPackPull] = useState(false);
   const [isGraded, setIsGraded] = useState(false);
@@ -119,6 +122,7 @@ export function CardDetailModal({
 
   const hydrateFromEntry = (entry: ExistingOwnedEntry) => {
     setEditingEntryId(entry.id);
+    setConfirmingRemove(false);
     setVariant(entry.variant || "normal");
     setCondition(entry.condition || "NM");
     setQuantityInput(String(entry.quantity || 1));
@@ -140,6 +144,7 @@ export function CardDetailModal({
 
   const resetToNewCopyForm = () => {
     setEditingEntryId(null);
+    setConfirmingRemove(false);
     setVariant("normal");
     setCondition("NM");
     setQuantityInput("1");
@@ -325,12 +330,16 @@ export function CardDetailModal({
       if (!res.ok) {
         setFeedback(data.error ?? "Failed to save card");
       } else {
+        const wasDeleted = Boolean(data.deleted);
+        setConfirmingRemove(false);
         setFeedback(
-          isUpdating
-            ? `Saved changes for ${card.name}!`
-            : isGraded
-              ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
-              : `Added ${parsedQty}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
+          wasDeleted
+            ? `Removed ${card.name} from your collection.`
+            : isUpdating
+              ? `Saved changes for ${card.name}!`
+              : isGraded
+                ? `Added graded ${gradingCompany} ${gradeValue} slab to collector binder!`
+                : `Added ${parsedQty}× ${card.name}${selectedCol ? ` into ${selectedCol.name}` : ""} to your collection!`
         );
         // Refresh saved entries inside modal so pills & fields stay 100% synced
         const fresh = await fetch(
@@ -340,12 +349,55 @@ export function CardDetailModal({
           .catch(() => null);
         if (fresh?.items) {
           setExistingEntries(fresh.items);
-          const activeId = data.item?.id ?? editingEntryId;
-          const match = fresh.items.find(
-            (x: ExistingOwnedEntry) => x.id === activeId
-          );
-          if (match) hydrateFromEntry(match);
+          if (wasDeleted) {
+            if (fresh.items.length > 0) {
+              hydrateFromEntry(fresh.items[0]);
+            } else {
+              resetToNewCopyForm();
+              setFeedback(`Removed ${card.name} from your collection.`);
+            }
+          } else {
+            const activeId = data.item?.id ?? editingEntryId;
+            const match = fresh.items.find(
+              (x: ExistingOwnedEntry) => x.id === activeId
+            );
+            if (match) hydrateFromEntry(match);
+          }
         }
+        onUpdated?.();
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeCurrentEntry = async () => {
+    if (!editingEntryId) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/collection?id=${encodeURIComponent(editingEntryId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback(data.error ?? "Failed to remove card");
+      } else {
+        setConfirmingRemove(false);
+        const fresh = await fetch(
+          `/api/collection?cardId=${encodeURIComponent(card.id)}`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const remaining: ExistingOwnedEntry[] = fresh?.items ?? [];
+        setExistingEntries(remaining);
+        if (remaining.length > 0) {
+          hydrateFromEntry(remaining[0]);
+        } else {
+          resetToNewCopyForm();
+        }
+        setFeedback(`Removed ${card.name} from your collection.`);
         onUpdated?.();
       }
     } finally {
@@ -649,19 +701,43 @@ export function CardDetailModal({
                 </div>
                 <div>
                   <label className="text-[11px] opacity-75">Quantity</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    value={quantityInput}
-                    onChange={(e) =>
-                      setQuantityInput(
-                        e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
-                      )
-                    }
-                    onBlur={() => setQuantityInput(String(parsedQty))}
-                    className="input-field text-xs mt-0.5 text-center font-semibold"
-                  />
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuantityInput(
+                          String(Math.max(minAllowedQty, parsedQty - 1))
+                        )
+                      }
+                      aria-label="Decrease quantity"
+                      className="btn-secondary px-2.5 py-1.5 min-h-[34px] text-xs font-bold"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={quantityInput}
+                      onChange={(e) =>
+                        setQuantityInput(
+                          e.target.value.replace(/[^0-9]/g, "").slice(0, 2)
+                        )
+                      }
+                      onBlur={() => setQuantityInput(String(parsedQty))}
+                      className="input-field text-xs text-center font-semibold flex-1 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuantityInput(String(Math.min(99, parsedQty + 1)))
+                      }
+                      aria-label="Increase quantity"
+                      className="btn-secondary px-2.5 py-1.5 min-h-[34px] text-xs font-bold"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -862,8 +938,15 @@ export function CardDetailModal({
                   onClick={() => saveOrAddCollection(false)}
                   disabled={saving}
                   className="btn-primary flex-1 flex items-center justify-center gap-1.5 text-sm"
+                  style={
+                    editingEntryId && parsedQty === 0
+                      ? { backgroundColor: "var(--danger)", color: "#ffffff" }
+                      : undefined
+                  }
                 >
-                  {editingEntryId ? (
+                  {editingEntryId && parsedQty === 0 ? (
+                    <Trash2 className="w-4 h-4" />
+                  ) : editingEntryId ? (
                     <Save className="w-4 h-4" />
                   ) : (
                     <Plus className="w-4 h-4" />
@@ -871,9 +954,11 @@ export function CardDetailModal({
                   <span>
                     {saving
                       ? "Saving..."
-                      : editingEntryId
-                        ? "Save Changes"
-                        : "Add to Collection"}
+                      : editingEntryId && parsedQty === 0
+                        ? "Remove from Collection"
+                        : editingEntryId
+                          ? "Save Changes"
+                          : "Add to Collection"}
                   </span>
                 </button>
                 <button
@@ -890,6 +975,55 @@ export function CardDetailModal({
                   />
                 </button>
               </div>
+
+              {editingEntryId && parsedQty > 0 && (
+                <div className="pt-0.5">
+                  {confirmingRemove ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={removeCurrentEntry}
+                        disabled={saving}
+                        className="flex-1 py-2 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                        style={{
+                          backgroundColor: "var(--danger)",
+                          color: "#ffffff",
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>
+                          {saving
+                            ? "Removing..."
+                            : "Confirm Remove (Sold / Traded)"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingRemove(false)}
+                        disabled={saving}
+                        className="btn-secondary py-2 px-3 text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingRemove(true)}
+                      disabled={saving}
+                      className="w-full py-2 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors hover:opacity-90"
+                      style={{
+                        borderColor: "var(--danger)",
+                        color: "var(--danger)",
+                        backgroundColor: "transparent",
+                      }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove from Collection (Sold / Traded)</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {feedback && (
                 <p

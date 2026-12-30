@@ -2,13 +2,20 @@ import fs from "fs/promises";
 import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
-import { cardFingerprints, cards, cardSets, type CardAttack } from "@/db/schema";
+import {
+  cardFingerprints,
+  cards,
+  cardSets,
+  type CardAbility,
+  type CardAttack,
+} from "@/db/schema";
 import {
   getCardThumbRelativePath,
   resolveSafeMediaPath,
   toCardThumbUrl,
 } from "@/lib/media-cache";
 import { resolveCardPriceRange } from "@/lib/pricing";
+import { trimBinderPocketToCard } from "@/lib/scanner/binder-slicer";
 import {
   autoCropCardBuffer,
   computeThumbPatch,
@@ -250,6 +257,7 @@ export async function queryCandidatesFromTextHints(hints: {
     name: cards.name,
     localId: cards.localId,
     hp: cards.hp,
+    abilities: cards.abilities,
     attacks: cards.attacks,
     setId: cards.setId,
     setName: cardSets.name,
@@ -349,7 +357,23 @@ export async function queryCandidatesFromTextHints(hints: {
         score += 0.25;
       }
     }
-    // Attack name confirmation (e.g. "Peer At" instantly distinguishes 30th Celebration Pikachu from 100+ other Pikachus!)
+    // Ability / Pokemon Power / Poke-BODY confirmation (e.g. "Transform", "Prismatic Body", "Duplicate"!)
+    if (normalizedBody.length >= 4 && Array.isArray(row.abilities)) {
+      const abilities = row.abilities as CardAbility[];
+      for (const ab of abilities) {
+        const abName = (ab?.name ?? "")
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (abName.length >= 4 && normalizedBody.includes(abName)) {
+          score += 0.35;
+          break;
+        }
+      }
+    }
+
+    // Attack name confirmation (e.g. "Peer At", "Copy", "Rage" instantly distinguishes multi-printing Pokemon!)
     if (normalizedBody.length >= 4 && Array.isArray(row.attacks)) {
       const attacks = row.attacks as CardAttack[];
       let attackMatched = false;
@@ -530,8 +554,13 @@ export async function matchSingleCardLocally(
     } | null;
   }
 ): Promise<LocalCardMatchOutput> {
+  // Always strip dark binder-sleeve outer margins so artwork & ZNCC align dead-on
+  // even when cards sit inside dark pockets inside the viewfinder brackets!
   const rawCropped = options?.skipAutoCrop
-    ? buffer
+    ? await trimBinderPocketToCard(buffer, {
+        maxTrimFrac: 0.24,
+        fallbackInset: false,
+      }).catch(() => buffer)
     : await autoCropCardBuffer(buffer);
 
   // Lightly sharpen camera captures to improve OCR text & perceptual edge gradients
@@ -634,7 +663,8 @@ export async function matchSingleCardLocally(
     }
   }
 
-  // Gather top 24 preliminary candidates for glare-invariant ZNCC pixel reranking
+  // Gather top 40 preliminary candidates for glare-invariant ZNCC pixel reranking
+  // (covers all printings of popular multi-printing Pokemon like Ditto/Pikachu even when stickers hide collector numbers!)
   const prelimIds = Array.from(
     new Set([...visualScores.keys(), ...ocrScores.keys()])
   )
@@ -643,7 +673,7 @@ export async function matchSingleCardLocally(
       const sB = (ocrScores.get(b) ?? 0) * 0.55 + (visualScores.get(b) ?? 0) * 0.45;
       return sB - sA;
     })
-    .slice(0, 24);
+    .slice(0, 40);
 
   const znccScores = await scoreCandidatesWithCachedThumbZncc(cropped, prelimIds);
 
@@ -662,16 +692,16 @@ export async function matchSingleCardLocally(
     let combined = 0;
     let reason = "Local Visual Match";
 
-    if (t > 0 && zncc !== undefined && zncc >= 0.44) {
-      // Glare-invariant pixel artwork + OCR confirmation — rock-solid printing lock!
-      combined = Math.min(0.99, zncc * 0.54 + t * 0.46 + 0.14);
+    if (t > 0 && zncc !== undefined && zncc >= 0.42) {
+      // Glare-invariant pixel artwork + OCR confirmation — visual similarity leads so identical-name cards separate cleanly!
+      combined = Math.min(0.99, zncc * 0.62 + t * 0.38 + 0.14);
       reason = "Local Visual + OCR Match";
     } else if (v >= 0.22 && t > 0) {
-      combined = Math.min(0.99, v * 0.52 + t * 0.48 + 0.12);
+      combined = Math.min(0.99, v * 0.56 + t * 0.44 + 0.1);
       reason = "Local Visual + OCR Match";
-    } else if (zncc !== undefined && zncc < 0.28 && t >= 0.35) {
-      // Visual contradiction penalty: OCR matched name/number, but the artwork clearly doesn't match!
-      combined = t * 0.62;
+    } else if (zncc !== undefined && zncc < 0.3 && t >= 0.35) {
+      // Visual contradiction penalty: OCR matched name/HP, but the card art clearly looks different!
+      combined = t * 0.58;
       reason = "Local OCR Match";
     } else if (v >= 0.42) {
       combined = v * 0.92;

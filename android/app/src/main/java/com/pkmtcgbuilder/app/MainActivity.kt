@@ -8,30 +8,60 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
+import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.textfield.TextInputEditText
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: View
     private lateinit var webView: WebView
+    private lateinit var topProgressBar: ProgressBar
+    private lateinit var splashOverlay: View
+    private lateinit var serverSetupOverlay: View
+    private lateinit var offlineOverlay: View
+    private lateinit var editServerUrl: TextInputEditText
+    private lateinit var txtSetupError: TextView
+    private lateinit var btnConnectServer: MaterialButton
+    private lateinit var btnCancelSetup: MaterialButton
+    private lateinit var txtOfflineDetail: TextView
+
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingNativeScanMode: String? = null
+    private var initialLoadDone = false
+
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val healthClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val prefs by lazy {
         getSharedPreferences("pkm_tcg_prefs", Context.MODE_PRIVATE)
@@ -92,7 +122,24 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        rootContainer = findViewById(R.id.rootContainer)
         webView = findViewById(R.id.webView)
+        topProgressBar = findViewById(R.id.topProgressBar)
+        splashOverlay = findViewById(R.id.splashOverlay)
+        serverSetupOverlay = findViewById(R.id.serverSetupOverlay)
+        offlineOverlay = findViewById(R.id.offlineOverlay)
+        editServerUrl = findViewById(R.id.editServerUrl)
+        txtSetupError = findViewById(R.id.txtSetupError)
+        btnConnectServer = findViewById(R.id.btnConnectServer)
+        btnCancelSetup = findViewById(R.id.btnCancelSetup)
+        txtOfflineDetail = findViewById(R.id.txtOfflineDetail)
+
+        // Respect status bar & gesture navigation bar insets cleanly on Xiaomi / Android 14+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            insets
+        }
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -105,7 +152,7 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = "$userAgentString PkmTcgAndroid/1.1"
+            userAgentString = "$userAgentString PkmTcgAndroid/1.2"
         }
 
         webView.addJavascriptInterface(NativeScannerBridge(), "PkmNativeScanner")
@@ -113,11 +160,12 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                initialLoadDone = true
+                splashOverlay.visibility = View.GONE
+                topProgressBar.visibility = View.GONE
                 persistSessionCookies()
             }
 
-            // Catches Next.js SPA client-side route transitions (e.g. /login -> /collection)
-            // where onPageFinished doesn't fire, guaranteeing the login cookie flushes to disk immediately!
             override fun doUpdateVisitedHistory(
                 view: WebView?,
                 url: String?,
@@ -125,6 +173,21 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 persistSessionCookies()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    splashOverlay.visibility = View.GONE
+                    topProgressBar.visibility = View.GONE
+                    txtOfflineDetail.text =
+                        "Could not reach ${getSavedServerUrl()}.\nCheck your connection or verify the server URL."
+                    offlineOverlay.visibility = View.VISIBLE
+                }
             }
 
             override fun shouldOverrideUrlLoading(
@@ -146,12 +209,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
-            // Prevents Android WebView from showing an ugly giant grey Play button over <video> elements!
             override fun getDefaultVideoPoster(): Bitmap {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             }
 
-            // Automatically pops up Android's native Camera permission prompt whenever the web page requests camera access
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                if (initialLoadDone) {
+                    if (newProgress in 1..99) {
+                        topProgressBar.visibility = View.VISIBLE
+                        topProgressBar.progress = newProgress
+                    } else {
+                        topProgressBar.visibility = View.GONE
+                    }
+                }
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 val wantsCamera = request.resources.any {
@@ -194,11 +267,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Modern Connect-to-Server Screen Handlers
+        btnConnectServer.setOnClickListener { verifyAndConnectServer() }
+        editServerUrl.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                verifyAndConnectServer()
+                true
+            } else {
+                false
+            }
+        }
+        btnCancelSetup.setOnClickListener {
+            serverSetupOverlay.visibility = View.GONE
+        }
+
+        // Offline Screen Handlers
+        findViewById<MaterialButton>(R.id.btnOfflineRetry).setOnClickListener {
+            offlineOverlay.visibility = View.GONE
+            splashOverlay.visibility = View.VISIBLE
+            val url = getSavedServerUrl()
+            if (url.isNotBlank()) {
+                restoreSessionCookieIfMissing(url)
+                webView.loadUrl(url)
+            }
+        }
+        findViewById<MaterialButton>(R.id.btnOfflineChangeUrl).setOnClickListener {
+            offlineOverlay.visibility = View.GONE
+            showServerSetupScreen(canCancel = false)
+        }
+
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (webView.canGoBack()) {
+                    if (serverSetupOverlay.visibility == View.VISIBLE && btnCancelSetup.visibility == View.VISIBLE) {
+                        serverSetupOverlay.visibility = View.GONE
+                    } else if (webView.canGoBack()) {
                         webView.goBack()
                     } else {
                         finish()
@@ -209,15 +313,86 @@ class MainActivity : AppCompatActivity() {
 
         val savedUrl = getSavedServerUrl()
         if (savedUrl.isBlank()) {
-            promptForServerUrl(isInitial = true)
+            showServerSetupScreen(canCancel = false)
         } else {
+            splashOverlay.visibility = View.VISIBLE
             restoreSessionCookieIfMissing(savedUrl)
             webView.loadUrl(savedUrl)
-            // Proactively request Camera permission nicely on first launch if not granted yet
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        }
+    }
+
+    private fun showServerSetupScreen(canCancel: Boolean) {
+        val current = getSavedServerUrl()
+        editServerUrl.setText(current.ifBlank { "https://" })
+        editServerUrl.setSelection(editServerUrl.text?.length ?: 0)
+        txtSetupError.visibility = View.GONE
+        btnConnectServer.isEnabled = true
+        btnConnectServer.text = "Connect to Server"
+        btnCancelSetup.visibility = if (canCancel) View.VISIBLE else View.GONE
+        serverSetupOverlay.visibility = View.VISIBLE
+    }
+
+    private fun verifyAndConnectServer() {
+        val raw = editServerUrl.text?.toString()?.trim()?.trimEnd('/') ?: ""
+        if (raw.length < 4 || raw == "https://" || raw == "http://") {
+            txtSetupError.text = "Please enter your PKM TCG Builder server URL."
+            txtSetupError.visibility = View.VISIBLE
+            return
+        }
+        val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            raw
+        } else {
+            "https://$raw"
+        }
+
+        txtSetupError.visibility = View.GONE
+        btnConnectServer.isEnabled = false
+        btnConnectServer.text = "Checking server..."
+
+        bgExecutor.execute {
+            var ok = false
+            var errMsg = "Unable to connect. Check the URL and ensure your server is online."
+            try {
+                val req = Request.Builder().url("$normalized/api/health").get().build()
+                healthClient.newCall(req).execute().use { resp ->
+                    ok = resp.isSuccessful || resp.code in 200..499
+                }
+            } catch (e: Exception) {
+                errMsg = "Could not reach $normalized (${e.javaClass.simpleName})."
+            }
+
+            runOnUiThread {
+                btnConnectServer.isEnabled = true
+                btnConnectServer.text = "Connect to Server"
+                if (!ok) {
+                    txtSetupError.text = errMsg
+                    txtSetupError.visibility = View.VISIBLE
+                    return@runOnUiThread
+                }
+
+                val prevUrl = getSavedServerUrl()
+                val editor = prefs.edit().putString("server_url", normalized)
+                if (prevUrl != normalized) {
+                    editor.remove("saved_session_token")
+                }
+                editor.apply()
+
+                serverSetupOverlay.visibility = View.GONE
+                offlineOverlay.visibility = View.GONE
+                splashOverlay.visibility = View.VISIBLE
+                restoreSessionCookieIfMissing(normalized)
+                webView.loadUrl(normalized)
+
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
             }
         }
     }
@@ -232,11 +407,11 @@ class MainActivity : AppCompatActivity() {
         persistSessionCookies()
     }
 
-    /**
-     * Flushes Android WebView's CookieManager SQLite store immediately AND mirrors the
-     * pkm_tcg_session token into SharedPreferences so HyperOS / Android process kills
-     * can NEVER wipe your 30-day login session.
-     */
+    override fun onDestroy() {
+        super.onDestroy()
+        bgExecutor.shutdown()
+    }
+
     private fun persistSessionCookies() {
         val baseUrl = getSavedServerUrl()
         if (baseUrl.isBlank()) return
@@ -255,7 +430,6 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().remove("saved_session_token").apply()
                 }
             } else if (webView.url?.contains("/login") == true) {
-                // User explicitly logged out or session expired on server -> clear backup token
                 prefs.edit().remove("saved_session_token").apply()
             }
         } catch (_: Exception) {
@@ -284,48 +458,6 @@ class MainActivity : AppCompatActivity() {
         return prefs.getString("server_url", "")?.trim()?.trimEnd('/') ?: ""
     }
 
-    private fun promptForServerUrl(isInitial: Boolean) {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-            hint = "https://pkm.your-domain.com"
-            setText(getSavedServerUrl().ifBlank { "https://" })
-            setSelection(text.length)
-            setPadding(48, 32, 48, 32)
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("PKM TCG Builder Server URL")
-            .setMessage("Enter the URL of your self-hosted PKM TCG Builder server:")
-            .setView(input)
-            .setCancelable(!isInitial)
-            .setPositiveButton("Connect") { _, _ ->
-                val raw = input.text.toString().trim().trimEnd('/')
-                val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) {
-                    raw
-                } else {
-                    "https://$raw"
-                }
-                val prevUrl = getSavedServerUrl()
-                val editor = prefs.edit().putString("server_url", normalized)
-                if (prevUrl != normalized) {
-                    editor.remove("saved_session_token")
-                }
-                editor.apply()
-                restoreSessionCookieIfMissing(normalized)
-                webView.loadUrl(normalized)
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
-                    PackageManager.PERMISSION_GRANTED
-                ) {
-                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                }
-            }
-
-        if (!isInitial) {
-            dialog.setNegativeButton("Cancel", null)
-        }
-        dialog.show()
-    }
-
     private fun launchNativeScanner(mode: String) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
@@ -340,8 +472,7 @@ class MainActivity : AppCompatActivity() {
     private fun openNativeScannerInternal(mode: String) {
         val serverUrl = getSavedServerUrl()
         if (serverUrl.isBlank()) {
-            Toast.makeText(this, "Set your server URL first", Toast.LENGTH_SHORT).show()
-            promptForServerUrl(isInitial = false)
+            showServerSetupScreen(canCancel = false)
             return
         }
         persistSessionCookies()
@@ -369,7 +500,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun openServerSettings() {
             runOnUiThread {
-                promptForServerUrl(isInitial = false)
+                showServerSetupScreen(canCancel = getSavedServerUrl().isNotBlank())
             }
         }
     }

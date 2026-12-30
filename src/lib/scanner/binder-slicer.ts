@@ -48,6 +48,8 @@ export async function isPocketLikelyEmpty(cropBuffer: Buffer): Promise<boolean> 
   let sumLum = 0;
   let sumLumSq = 0;
   let sumSat = 0;
+  let colorfulPixels = 0;
+  let darkPixels = 0;
 
   for (let i = 0; i < data.length; i += 3) {
     const r = data[i];
@@ -58,24 +60,33 @@ export async function isPocketLikelyEmpty(cropBuffer: Buffer): Promise<boolean> 
     sumLum += lum;
     sumLumSq += lum * lum;
     sumSat += sat;
+    if (sat >= 28) colorfulPixels++;
+    if (lum < 85 && sat < 24) darkPixels++;
   }
 
   const meanLum = sumLum / n;
   const variance = Math.max(0, sumLumSq / n - meanLum * meanLum);
   const stdDev = Math.sqrt(variance);
   const meanSat = sumSat / n;
+  const colorfulFrac = colorfulPixels / n;
+  const darkFrac = darkPixels / n;
 
-  // Empty binder pockets (matte black, dark plastic, white table) have very low variance and saturation
-  return stdDev < 17 && meanSat < 14;
+  // Case 1: Flat uniform empty pocket (black, grey, or white desk)
+  if (stdDev < 17 && meanSat < 14) return true;
+  // Case 2: Empty dark binder sleeve with bright white ceiling glare (high lum variance, but almost zero colour!)
+  if (meanSat < 13 && colorfulFrac < 0.08 && darkFrac > 0.42) return true;
+
+  return false;
 }
 
 /**
- * Trims dark matte binder plastic seams around a single sliced pocket so corner cards
- * (especially top-left #1 and bottom-right #9 affected by perspective / spine curve)
- * align tightly to their real card borders before OCR & ZNCC matching.
+ * Trims dark matte binder plastic seams around a card photo so cards photographed
+ * inside black binder pockets (both single-card shots and 9-pocket corner slices)
+ * snap tightly to their actual yellow/silver/printed borders before OCR & ZNCC matching.
  */
 export async function trimBinderPocketToCard(
-  pocketBuffer: Buffer
+  pocketBuffer: Buffer,
+  options?: { maxTrimFrac?: number; fallbackInset?: boolean }
 ): Promise<Buffer> {
   const meta = await sharp(pocketBuffer).metadata();
   const W = meta.width || 300;
@@ -98,7 +109,7 @@ export async function trimBinderPocketToCard(
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
     const sat = Math.max(r, g, b) - Math.min(r, g, b);
     // Card borders (silver, yellow, gold, or colourful art) are brighter or more saturated than dark binder pockets
-    return lum >= 74 || sat >= 32;
+    return lum >= 78 || sat >= 30;
   };
 
   const rowCardFrac = new Array<number>(sh).fill(0);
@@ -118,9 +129,10 @@ export async function trimBinderPocketToCard(
     colCardFrac[x] = hits / sh;
   }
 
-  // Scan inward up to 18% from each side while the strip is mostly dark binder plastic
-  const maxTrimY = Math.floor(sh * 0.18);
-  const maxTrimX = Math.floor(sw * 0.18);
+  // Scan inward from each side while the outer strip is mostly dark binder plastic
+  const maxFrac = options?.maxTrimFrac ?? 0.2;
+  const maxTrimY = Math.floor(sh * maxFrac);
+  const maxTrimX = Math.floor(sw * maxFrac);
   let top = 0;
   let bottom = sh - 1;
   let left = 0;
@@ -144,10 +156,10 @@ export async function trimBinderPocketToCard(
 
   const aspect = cropW / Math.max(1, cropH);
   if (
-    cropW >= W * 0.62 &&
-    cropH >= H * 0.62 &&
-    aspect >= 0.52 &&
-    aspect <= 0.92 &&
+    cropW >= W * 0.52 &&
+    cropH >= H * 0.52 &&
+    aspect >= 0.5 &&
+    aspect <= 0.94 &&
     (cropW < W * 0.98 || cropH < H * 0.98)
   ) {
     return sharp(pocketBuffer)
@@ -155,7 +167,11 @@ export async function trimBinderPocketToCard(
       .toBuffer();
   }
 
-  // Fallback: gentle 3% uniform inset
+  if (options?.fallbackInset === false) {
+    return pocketBuffer;
+  }
+
+  // Fallback for binder slices: gentle 3% uniform inset
   const padX = Math.floor(W * 0.03);
   const padY = Math.floor(H * 0.03);
   return sharp(pocketBuffer)

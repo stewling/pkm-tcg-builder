@@ -61,6 +61,24 @@ export async function POST(req: NextRequest) {
 
   const file = formData.get("image");
   const layout = parseBinderLayout(String(formData.get("layout") ?? "3x3"));
+  const clientPocketOcrRaw = String(formData.get("clientPocketOcrJson") ?? "").trim();
+
+  // Optional per-pocket on-device ML Kit OCR hints from the Android Companion App (~60ms total!)
+  let clientPocketOcr: Array<{
+    headerText?: string;
+    bodyText?: string;
+    footerText?: string;
+  }> = [];
+  if (clientPocketOcrRaw) {
+    try {
+      const parsed = JSON.parse(clientPocketOcrRaw);
+      if (Array.isArray(parsed)) {
+        clientPocketOcr = parsed;
+      }
+    } catch {
+      // Ignore malformed hints and fall back to server OCR
+    }
+  }
 
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "Missing binder page image" }, { status: 400 });
@@ -105,12 +123,18 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      // Run Visual + Header/Footer OCR + Cached-Thumb ZNCC on each seam-trimmed pocket crop
+      // Run Visual + (Android ML Kit OR Server OCR) + Cached-Thumb ZNCC on each seam-trimmed pocket crop
+      const pocketHint = clientPocketOcr[pocket.slotIndex];
       const match = await matchSingleCardLocally(pocket.buffer, {
         skipAutoCrop: true,
         fastMode: false,
         includeBodyOcr: false,
         limit: 3,
+        clientOcr:
+          pocketHint &&
+          (pocketHint.headerText || pocketHint.bodyText || pocketHint.footerText)
+            ? pocketHint
+            : null,
       });
 
       return {

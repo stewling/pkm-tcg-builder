@@ -518,7 +518,7 @@ export default function ScannerPage() {
         setCameraReady(true);
       } catch {
         setCameraError(
-          "Could not open rear camera. Use 'Photo / Upload' below (uses your phone's full-resolution native camera app)."
+          "Could not open rear camera. Use 'Photo / Upload' below instead."
         );
       }
     },
@@ -1217,7 +1217,7 @@ export default function ScannerPage() {
             <span>Card Scanner</span>
           </h1>
           <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-            Tip: Use <strong>1.8×–2.5× Zoom</strong> &amp; hold ~25cm back so flagship phone lenses stay tack-sharp (or tap the viewfinder to refocus).
+            Tip: Hold your device steady in even lighting, or tap the viewfinder to focus.
           </p>
         </div>
 
@@ -1315,10 +1315,10 @@ export default function ScannerPage() {
           </div>
           <div className="space-y-1">
             <h2 className="text-lg font-bold">
-              Native CameraX + ML Kit Scanner
+              Card &amp; Binder Scanner
             </h2>
             <p className="text-xs max-w-sm mx-auto" style={{ color: "var(--text-muted)" }}>
-              Uses your phone&apos;s native telephoto zoom (1.5×–3×), hardware tap-to-focus, and 30ms on-device Google ML Kit OCR for sharp Single Card &amp; 9-Pocket Binder scanning.
+              Scan single cards automatically or capture an entire 9-pocket binder page in one shot.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md mx-auto">
@@ -1466,7 +1466,7 @@ export default function ScannerPage() {
             </div>
           </div>
           <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            Tip for sharp top-left &amp; bottom-right corners: flagship wide lenses soften at the edges up close — step back slightly at <strong>1.5×–2× Zoom</strong>, hold the phone flat parallel to the page, or tap <strong>Native Camera / Upload</strong> for full-MP corner-to-corner focus.
+            Tip: Hold your device flat and parallel to the binder page in even lighting, or tap <strong>Photo / Upload</strong> to scan a saved image.
           </p>
         </div>
       ) : (
@@ -1936,7 +1936,7 @@ export default function ScannerPage() {
 
               <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
                 <Upload className="w-4 h-4" />
-                <span>Native Camera / Upload</span>
+                <span>Photo / Upload</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -1963,7 +1963,7 @@ export default function ScannerPage() {
 
               <label className="btn-secondary flex items-center justify-center gap-2 text-sm cursor-pointer">
                 <Upload className="w-4 h-4" />
-                <span>Native Camera / Upload</span>
+                <span>Photo / Upload</span>
                 <input
                   type="file"
                   accept="image/*"
